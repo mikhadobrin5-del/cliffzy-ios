@@ -71,7 +71,7 @@ actor RemoteAPI: CliffzyAPI {
         if token == nil { _ = try await authorize() }
         if let id = credentials.userID.flatMap(UUID.init(uuidString:)) { return id }
         // A token from before the user ID was stored: ask the server.
-        let me = try await me()
+        let me = try await self.me()
         credentials.save(token: token ?? "", userID: me.userId)
         guard let id = UUID(uuidString: me.userId) else { throw APIError.invalidResponse }
         return id

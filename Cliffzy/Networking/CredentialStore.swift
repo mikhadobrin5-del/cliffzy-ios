@@ -89,13 +89,13 @@ final class InMemoryCredentialStore: CredentialStore, @unchecked Sendable {
         values["userId"] = userID
     }
 
-    private func get(_ key: String) -> String? { lock.withLock { values[key] } }
-    private func set(_ key: String, _ value: String?) { lock.withLock { values[key] = value } }
+    private func value(_ key: String) -> String? { lock.withLock { values[key] } }
+    private func put(_ key: String, _ value: String?) { lock.withLock { values[key] = value } }
 
-    var deviceID: String { get("deviceId") ?? "test-device-0001" }
-    var token: String? { get("token") }
-    var userID: String? { get("userId") }
-    func save(token: String, userID: String) { set("token", token); set("userId", userID) }
-    func clearToken() { set("token", nil) }
-    func clearAccount() { set("token", nil); set("userId", nil); set("deviceId", UUID().uuidString) }
+    var deviceID: String { value("deviceId") ?? "test-device-0001" }
+    var token: String? { value("token") }
+    var userID: String? { value("userId") }
+    func save(token: String, userID: String) { put("token", token); put("userId", userID) }
+    func clearToken() { put("token", nil) }
+    func clearAccount() { put("token", nil); put("userId", nil); put("deviceId", UUID().uuidString) }
 }
