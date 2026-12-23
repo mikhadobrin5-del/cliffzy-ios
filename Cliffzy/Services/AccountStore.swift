@@ -20,8 +20,9 @@ final class AccountStore {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        vipUntil = defaults.object(forKey: Key.vipUntil) as? Date
-        isVIP = defaults.bool(forKey: Key.vip) && (vipUntil ?? .distantFuture) > Date()
+        let until = defaults.object(forKey: Key.vipUntil) as? Date
+        vipUntil = until
+        isVIP = defaults.bool(forKey: Key.vip) && (until ?? .distantFuture) > Date()
         userID = defaults.string(forKey: Key.userID)
     }
 
