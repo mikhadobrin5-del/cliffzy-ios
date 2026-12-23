@@ -26,8 +26,11 @@ jobs:
 
       - name: Generate project
         run: |
-          brew install xcodegen
-          xcodegen generate
+          # The ready-made release (Apple silicon and Intel); Homebrew compiles it from source on Intel.
+          curl -fsSL -o "$RUNNER_TEMP/xcodegen.zip" https://github.com/yonaskolb/XcodeGen/releases/download/2.45.0/xcodegen.zip
+          echo "fb55d430229e0c00c4c354e682f2ac86f413f28468fbf83cd8b85d0a703a0fdb  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c -
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
+          "$RUNNER_TEMP/xcodegen/bin/xcodegen" generate
 
       - name: Pick simulator
         id: sim
