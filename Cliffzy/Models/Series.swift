@@ -12,12 +12,10 @@ struct Series: Identifiable, Hashable, Sendable {
     /// How many episodes are free; known after the detail loads.
     var freeEpisodes: Int?
     var episodes: [Episode]
-    /// Short label on the poster: "New", "Top".
-    var badge: String?
     /// Index into the poster palette, used while a poster is missing or loading.
     var paletteIndex: Int
 
-    init(card: SeriesCard, paletteIndex: Int, badge: String? = nil) {
+    init(card: SeriesCard, paletteIndex: Int) {
         id = card.id
         title = card.title
         synopsis = ""
@@ -26,7 +24,6 @@ struct Series: Identifiable, Hashable, Sendable {
         episodeCount = card.episodeCount
         freeEpisodes = nil
         episodes = []
-        self.badge = badge
         self.paletteIndex = paletteIndex
     }
 
@@ -87,15 +84,9 @@ struct Episode: Identifiable, Hashable, Sendable {
 }
 
 struct Shelf: Identifiable, Hashable, Sendable {
-    enum Style: Hashable, Sendable {
-        case posters
-        case ranked
-    }
-
     let id: String
     let title: String
     let series: [Series]
-    var style: Style = .posters
 }
 
 extension Series {

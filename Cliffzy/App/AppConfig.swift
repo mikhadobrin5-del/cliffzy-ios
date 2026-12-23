@@ -16,8 +16,10 @@ enum AppConfig {
     }
 
     /// The real server, or the in-memory demo for `-CliffzyScreen` screenshots and builds without a server URL.
+    /// `-CliffzyServer live` keeps the real server for a requested screen.
     static func makeAPI() -> any CliffzyAPI {
-        if DemoScreen.requested == nil, let url = apiBaseURL {
+        let live = UserDefaults.standard.string(forKey: "CliffzyServer") == "live"
+        if DemoScreen.requested == nil || live, let url = apiBaseURL {
             return RemoteAPI(baseURL: url)
         }
         return DemoAPI()
@@ -26,9 +28,7 @@ enum AppConfig {
     /// Legal pages served by the backend (the same pages the Android app links to).
     static var privacyURL: URL { page("privacy") }
     static var termsURL: URL { page("terms") }
-    static var deleteDataURL: URL { page("delete-account") }
     static let supportEmail = "support@buzzard.world"
-    static let manageSubscriptionsURL = URL(string: "https://apps.apple.com/account/subscriptions")!
 
     /// Share link: the server sends iPhones to the App Store and others to Google Play.
     static func shareURL(for seriesID: String) -> URL {

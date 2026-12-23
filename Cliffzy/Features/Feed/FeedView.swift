@@ -1,27 +1,31 @@
 import SwiftUI
 
-/// "For You": vertical swipe through the first episode of each series.
+/// "For You": swipe through the series; the first episode of each plays at once and runs on into
+/// the second one in the series player.
 struct FeedView: View {
     @Environment(AppModel.self) private var app
 
     @State private var currentID: String?
     @State private var openSeries: SeriesSelection?
     @State private var episodesFor: Series?
+    @AppStorage("settings.autoplay") private var autoplay = true
 
     var body: some View {
-        ZStack(alignment: .top) {
-            Theme.Colors.bgBase.ignoresSafeArea()
+        GeometryReader { proxy in
+            ZStack(alignment: .top) {
+                Theme.Colors.bgBase.ignoresSafeArea()
 
-            switch app.catalogState {
-            case .failed(let message):
-                LoadErrorView(message: message) { Task { await app.reloadCatalog() } }
-            case .loaded:
-                feed
-            default:
-                ProgressView().tint(.white).frame(maxWidth: .infinity, maxHeight: .infinity)
+                switch app.catalogState {
+                case .failed(let message):
+                    LoadErrorView(message: message) { Task { await app.reloadCatalog() } }
+                case .loaded:
+                    feed(insets: proxy.safeAreaInsets)
+                default:
+                    ProgressView().tint(.white).frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+
+                header
             }
-
-            header
         }
         .fullScreenCover(item: $openSeries) { selection in
             SeriesPlayerView(series: selection.series, startEpisode: selection.episode)
@@ -34,20 +38,27 @@ struct FeedView: View {
         }
     }
 
-    private var feed: some View {
+    private func feed(insets: EdgeInsets) -> some View {
         ScrollView(.vertical) {
             LazyVStack(spacing: 0) {
                 ForEach(app.allSeries) { series in
+                    let resumeAt = app.resumeEpisode(for: series)
                     EpisodePlayerView(
                         player: app.players.player(for: series.firstEpisode),
                         isActive: isActive(series),
                         backdrop: series,
-                        loops: true
+                        loops: !autoplay || series.episodeCount < 2,
+                        onFinished: {
+                            app.episodeFinished()
+                            openSeries = SeriesSelection(series: series, episode: 2)
+                        }
                     ) { info, _ in
                         FeedOverlay(
                             series: series,
+                            resumeAt: resumeAt,
                             progress: info.progress,
-                            onWatch: { openSeries = SeriesSelection(series: series, episode: app.resumeEpisode(for: series)) },
+                            bottomInset: insets.bottom,
+                            onWatch: { openSeries = SeriesSelection(series: series, episode: resumeAt) },
                             onEpisodes: { episodesFor = series }
                         )
                     }
@@ -60,27 +71,32 @@ struct FeedView: View {
         .scrollTargetBehavior(.paging)
         .scrollPosition(id: $currentID)
         .scrollIndicators(.hidden)
-        .ignoresSafeArea(edges: .top)
+        .ignoresSafeArea()
         .onAppear {
             if currentID == nil { currentID = app.allSeries.first?.id }
         }
-        .onChange(of: currentID) { preloadNeighbours() }
+        .task(id: currentID) { await prepareNeighbours() }
     }
 
     private var header: some View {
         HStack {
-            Text("For You")
-                .font(.headline)
+            Text("cliffzy")
+                .font(.system(.title2, weight: .black).width(.expanded))
                 .foregroundStyle(.white)
-                .padding(.bottom, 2)
-                .overlay(alignment: .bottom) {
-                    Capsule().fill(.white).frame(width: 20, height: 3).offset(y: 6)
-                }
+                .shadow(color: .black.opacity(0.4), radius: 4)
+                .accessibilityAddTraits(.isHeader)
             Spacer()
             VIPButton()
         }
-        .padding(.horizontal, Theme.Spacing.margin)
-        .padding(.top, 4)
+        .frame(minHeight: 44)
+        .padding(.leading, Theme.Spacing.margin)
+        .padding(.trailing, 16)
+        .background(alignment: .top) {
+            Theme.Gradients.scrimTop
+                .frame(height: 170)
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
+        }
     }
 
     private func isActive(_ series: Series) -> Bool {
@@ -92,115 +108,56 @@ struct FeedView: View {
             && app.presentedSeries == nil
     }
 
-    private func preloadNeighbours() {
+    /// The next two series, then episode 2 of this one, so both directions start without a wait.
+    private func prepareNeighbours() async {
         guard let currentID, let index = app.allSeries.firstIndex(where: { $0.id == currentID }) else { return }
-        let next = app.allSeries.dropFirst(index + 1).prefix(2).map(\.firstEpisode)
-        app.players.preload(Array(next))
+        app.players.preload(app.allSeries.dropFirst(index + 1).prefix(2).map(\.firstEpisode))
+        // Only for a viewer who stays on the page, not one swiping past.
+        try? await Task.sleep(for: .seconds(2))
+        guard !Task.isCancelled,
+              let detailed = try? await app.detailedSeries(app.allSeries[index]),
+              !Task.isCancelled,
+              let second = detailed.episode(number: 2), app.access(for: second).isPlayable
+        else { return }
+        app.players.preload([second])
     }
 }
 
 private struct FeedOverlay: View {
-    @Environment(AppModel.self) private var app
     let series: Series
+    let resumeAt: Int
     let progress: Double
+    let bottomInset: CGFloat
     let onWatch: () -> Void
     let onEpisodes: () -> Void
 
     var body: some View {
-        VStack(spacing: 0) {
-            Theme.Gradients.scrimTop
-                .frame(height: 150)
-                .ignoresSafeArea(edges: .top)
+        ZStack(alignment: .bottom) {
+            Theme.Gradients.scrimBottom
+                .frame(height: bottomInset + 250)
                 .allowsHitTesting(false)
-            Spacer(minLength: 0)
-            ZStack(alignment: .bottom) {
-                Theme.Gradients.scrimBottom
-                    .frame(height: 420)
+            ActionRail(series: series, shareText: "Watch \"\(series.title)\" on Cliffzy", onEpisodes: onEpisodes)
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                .padding(.bottom, bottomInset + 190)
+            VStack(alignment: .leading, spacing: 12) {
+                Text(series.title)
+                    .posterLettering(30, relativeTo: .title)
+                    .foregroundStyle(.white)
+                    .lineLimit(3)
                     .allowsHitTesting(false)
-                VStack(spacing: 16) {
-                    HStack(alignment: .bottom, spacing: 12) {
-                        info
-                        Spacer(minLength: 0)
-                        rail
-                    }
-                    Button(action: onWatch) {
-                        HStack {
-                            Image(systemName: "play.fill")
-                            Text("Watch series · \(series.episodeCount) episodes")
-                            Spacer()
-                            Image(systemName: "chevron.right")
-                        }
-                    }
-                    .buttonStyle(GlassButtonStyle())
+                Button(action: onWatch) {
+                    Label(watchTitle, systemImage: "play.fill")
                 }
-                .padding(.horizontal, Theme.Spacing.margin)
-                .padding(.bottom, 16)
+                .buttonStyle(.cliffzy())
+                ProgressLine(value: progress, height: 3)
             }
-            ProgressLine(value: progress, height: 2)
+            .padding(.horizontal, Theme.Spacing.margin)
+            .padding(.bottom, bottomInset + 12)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
     }
 
-    private var info: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
-                ForEach(series.genres, id: \.self) { VideoChip(text: $0) }
-            }
-            Text(series.title)
-                .font(.title2.bold())
-                .foregroundStyle(.white)
-                .lineLimit(2)
-            if !series.synopsis.isEmpty {
-                Text(series.synopsis)
-                    .font(.subheadline)
-                    .foregroundStyle(Theme.Colors.textSecondary)
-                    .lineLimit(2)
-            }
-        }
-        .shadow(color: .black.opacity(0.4), radius: 4)
-    }
-
-    private var rail: some View {
-        let liked = app.library.isLiked(series.id)
-        let saved = app.library.isFavorite(series.id)
-        return VStack(spacing: 20) {
-            RailButton(
-                systemImage: "heart.fill",
-                label: liked ? "Liked" : "Like",
-                tint: liked ? Theme.Colors.accent : .white
-            ) {
-                app.library.toggleLike(series.id)
-            }
-            .sensoryFeedback(.impact(weight: .light), trigger: liked)
-            RailButton(
-                systemImage: saved ? "bookmark.fill" : "bookmark",
-                label: saved ? "Saved" : "Save",
-                tint: saved ? Theme.Colors.coin : .white
-            ) {
-                app.library.toggleFavorite(series.id)
-            }
-            .sensoryFeedback(.impact(weight: .light), trigger: saved)
-            RailButton(systemImage: "list.bullet", label: "\(series.episodeCount) eps", action: onEpisodes)
-            ShareLink(item: AppConfig.shareURL(for: series.id), message: Text("Watch \"\(series.title)\" on Cliffzy")) {
-                RailLabel(systemImage: "square.and.arrow.up", label: "Share")
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Share")
-        }
-    }
-}
-
-struct LoadErrorView: View {
-    let message: String
-    let retry: () -> Void
-
-    var body: some View {
-        ContentUnavailableView {
-            Label("Couldn't load", systemImage: "wifi.exclamationmark")
-        } description: {
-            Text(message)
-        } actions: {
-            Button("Try again", action: retry)
-                .buttonStyle(CapsuleButtonStyle())
-        }
+    private var watchTitle: String {
+        resumeAt > 1 ? "Continue episode \(resumeAt)" : "Watch all \(series.episodeCount) episodes"
     }
 }

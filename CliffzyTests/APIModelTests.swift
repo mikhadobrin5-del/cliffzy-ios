@@ -82,4 +82,33 @@ final class APIModelTests: XCTestCase {
         account.reset()
         XCTAssertFalse(AccountStore(defaults: defaults).isVIP)
     }
+
+    func testPlanWordingWithAndWithoutIntroPrice() {
+        let intro = VIPPlan(id: "w", displayPrice: "$9.99", period: "week", intro: .init(displayPrice: "$2.99", length: "week"))
+        XCTAssertEqual(intro.title, "First week $2.99")
+        XCTAssertEqual(intro.priceCaption, "per week after")
+        XCTAssertEqual(intro.buttonTitle, "Start VIP for $2.99")
+        XCTAssertEqual(intro.terms, "$2.99 for the first week, then $9.99 per week. Renews automatically until you cancel in Settings.")
+
+        let used = VIPPlan(id: "w", displayPrice: "$9.99", period: "week")
+        XCTAssertEqual(used.title, "Weekly")
+        XCTAssertEqual(used.buttonTitle, "Get VIP for $9.99 per week")
+        XCTAssertEqual(used.terms, "$9.99 per week. Renews automatically until you cancel in Settings.")
+
+        let trial = VIPPlan(id: "y", displayPrice: "$49.99", period: "year", intro: .init(displayPrice: nil, length: VIPPlan.length(value: 3, unit: "day")))
+        XCTAssertEqual(trial.title, "First 3 days free")
+        XCTAssertEqual(trial.terms, "Free for the first 3 days, then $49.99 per year. Renews automatically until you cancel in Settings.")
+    }
+
+    @MainActor
+    func testUpNextPrefersASeriesNotStartedYet() async {
+        let app = AppModel(api: DemoAPI(), defaults: UserDefaults(suiteName: "test-\(UUID().uuidString)")!)
+        await app.reloadCatalog()
+        XCTAssertEqual(app.nextSeries(after: "demo-1")?.id, "demo-2")
+        app.library.recordWatched(seriesID: "demo-2", episodeNumber: 3)
+        XCTAssertEqual(app.nextSeries(after: "demo-1")?.id, "demo-3")
+        XCTAssertEqual(app.nextSeries(after: "demo-8")?.id, "demo-1")
+        for series in app.allSeries { app.library.recordWatched(seriesID: series.id, episodeNumber: 1) }
+        XCTAssertEqual(app.nextSeries(after: "demo-8")?.id, "demo-1")
+    }
 }

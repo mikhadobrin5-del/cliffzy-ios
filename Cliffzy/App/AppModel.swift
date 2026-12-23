@@ -17,11 +17,7 @@ final class AppModel {
 
     var selectedTab: AppTab = .forYou
     /// The VIP paywall opened from outside a series (Profile, the crown in the feed header).
-    var paywallPresented = false {
-        didSet { if !paywallPresented { paywallEpisode = nil } }
-    }
-    /// Episode the paywall opens for, when it is opened to unlock one.
-    var paywallEpisode: Episode?
+    var paywallPresented = false
     /// A series player opened from outside a tab (demo screens, deep links later).
     var presentedSeries: SeriesSelection?
 
@@ -79,14 +75,12 @@ final class AppModel {
         catalogState = .loading
         do {
             let feed = try await api.home()
-            let newest = Set(feed.shelves.first { $0.id == "new" }?.items.prefix(3).map(\.id) ?? [])
             let previous = Dictionary(allSeries.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             allSeries = feed.all.enumerated().map { index, card in
-                let fresh = Series(card: card, paletteIndex: index, badge: newest.contains(card.id) ? "New" : nil)
+                let fresh = Series(card: card, paletteIndex: index)
                 // Keep episodes already loaded for a series whose episode count did not change.
                 if let old = previous[card.id], old.hasEpisodes, old.episodeCount == card.episodeCount {
                     var kept = old
-                    kept.badge = fresh.badge
                     kept.posterURL = card.posterUrl ?? old.posterURL
                     return kept
                 }
@@ -96,7 +90,7 @@ final class AppModel {
             shelves = feed.shelves.compactMap { row in
                 let items = row.items.compactMap { byID[$0.id] }
                 guard !items.isEmpty else { return nil }
-                return Shelf(id: row.id, title: row.title, series: items, style: row.ranked == true ? .ranked : .posters)
+                return Shelf(id: row.id, title: row.title, series: items)
             }
             genres = feed.genres
             library.apply(continueWatching: feed.continueWatching)
@@ -139,12 +133,50 @@ final class AppModel {
         players.forgetFailures()
     }
 
+    /// With a small catalog Discover shows each series once instead of repeating it on shelves.
+    var isSmallCatalog: Bool { allSeries.count < 10 }
+
+    /// What to offer after the last episode: the next series in the catalog, not yet started if possible.
+    func nextSeries(after id: String) -> Series? {
+        guard let index = allSeries.firstIndex(where: { $0.id == id }), allSeries.count > 1 else { return nil }
+        let rotation = allSeries[(index + 1)...] + allSeries[..<index]
+        return rotation.first { library.lastEpisode[$0.id] == nil } ?? rotation.first
+    }
+
     /// Where to resume a series: the last watched episode, or 1.
     func resumeEpisode(for series: Series) -> Int {
         library.lastEpisode[series.id] ?? 1
     }
 
+    // MARK: Rating
+
+    /// Changes when it is a good moment to ask for an App Store rating: the viewer has finished a
+    /// few episodes and just closed the player. Once per app version; iOS decides whether to show it.
+    private(set) var ratingMoment = 0
+    @ObservationIgnored private var finishedEpisodes = 0
+
+    func episodeFinished() {
+        finishedEpisodes += 1
+    }
+
+    func playerClosed(defaults: UserDefaults = .standard) {
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
+        guard finishedEpisodes >= 4, defaults.string(forKey: "rating.askedVersion") != version else { return }
+        defaults.set(version, forKey: "rating.askedVersion")
+        ratingMoment += 1
+    }
+
     // MARK: Account
+
+    /// "Restore purchases"; returns the message to show.
+    func restorePurchases() async -> String {
+        do {
+            try await purchases.restore()
+            return account.isVIP ? "VIP is on again." : "No active VIP was found for this Apple Account."
+        } catch {
+            return error.localizedDescription
+        }
+    }
 
     /// "Delete account": the server removes the account, history and My List; a new anonymous
     /// account is made on the next request. The App Store subscription itself is not cancelled.

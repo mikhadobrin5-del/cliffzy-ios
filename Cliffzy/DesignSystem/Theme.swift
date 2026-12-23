@@ -1,59 +1,83 @@
 import SwiftUI
 
-/// Brand tokens from the design spec (Figma variables collection "Cliffzy").
+/// Brand tokens. Full-bleed key art carries the color; the UI stays near-black with one pink
+/// accent for progress and one gold for everything VIP.
 enum Theme {
     enum Colors {
-        static let bgBase = Color(hex: 0x0B0B10)
-        static let bgSurface = Color(hex: 0x16161E)
-        static let bgElevated = Color(hex: 0x22222D)
+        static let bgBase = Color(hex: 0x0A0A0D)
+        static let bgSurface = Color(hex: 0x17171E)
+        static let bgElevated = Color(hex: 0x2B2B36)
         static let accent = Color(hex: 0xFF2D55)
-        static let coin = Color(hex: 0xFFC83D)
-        static let vip = Color(hex: 0xA855F7)
-        static let textPrimary = Color.white
-        static let textSecondary = Color(hex: 0xB4B4C3)
-        static let textTertiary = Color(hex: 0x6E6E80)
-        static let borderSubtle = Color(hex: 0x2E2E3A)
+        static let vip = Color(hex: 0xF0C05A)
+        /// Text on gold.
+        static let vipInk = Color(hex: 0x171003)
+        /// Card behind gold text and borders.
+        static let vipSurface = Color(hex: 0x1B1710)
+        static let textSecondary = Color(hex: 0xD5D5DE)
+        static let textTertiary = Color(hex: 0xA9A9B8)
+        static let destructive = Color(hex: 0xFF7A90)
+        static let borderSubtle = Color(hex: 0x262631)
     }
 
     enum Gradients {
-        static let vip = LinearGradient(
-            colors: [Colors.vip, Colors.accent],
-            startPoint: .leading,
-            endPoint: .trailing
-        )
-        static let vipCard = LinearGradient(
-            colors: [Color(hex: 0x6D28D9), Color(hex: 0xBE123C)],
-            startPoint: .topLeading,
-            endPoint: .bottomTrailing
-        )
-        static let avatar = LinearGradient(
-            colors: [Colors.accent, Colors.vip],
-            startPoint: .topLeading,
-            endPoint: .bottomTrailing
-        )
         static let scrimTop = LinearGradient(
-            colors: [.black.opacity(0.6), .clear],
+            stops: [
+                .init(color: .black.opacity(0.75), location: 0),
+                .init(color: .black.opacity(0.4), location: 0.55),
+                .init(color: .clear, location: 1),
+            ],
             startPoint: .top,
             endPoint: .bottom
         )
         static let scrimBottom = LinearGradient(
-            colors: [.clear, .black.opacity(0.9)],
+            stops: [
+                .init(color: Colors.bgBase.opacity(0), location: 0),
+                .init(color: Colors.bgBase.opacity(0.82), location: 0.55),
+                .init(color: Colors.bgBase.opacity(0.96), location: 1),
+            ],
             startPoint: .top,
+            endPoint: .bottom
+        )
+        /// Bottom of a poster card, behind its title.
+        static let poster = LinearGradient(
+            colors: [Colors.bgBase.opacity(0), Colors.bgBase.opacity(0.92)],
+            startPoint: UnitPoint(x: 0.5, y: 0.4),
             endPoint: .bottom
         )
     }
 
     enum Spacing {
-        static let margin: CGFloat = 16
-        static let section: CGFloat = 24
+        static let margin: CGFloat = 20
+        static let section: CGFloat = 28
         static let inCard: CGFloat = 12
     }
 
     enum Radius {
-        static let poster: CGFloat = 10
-        static let button: CGFloat = 14
-        static let row: CGFloat = 14
-        static let card: CGFloat = 18
+        static let thumb: CGFloat = 10
+        static let poster: CGFloat = 16
+        static let hero: CGFloat = 22
+        static let card: CGFloat = 20
+    }
+}
+
+/// Movie-poster lettering: heavy condensed capitals that still follow Dynamic Type.
+private struct PosterLettering: ViewModifier {
+    @ScaledMetric private var size: CGFloat
+
+    init(size: CGFloat, relativeTo style: Font.TextStyle) {
+        _size = ScaledMetric(wrappedValue: size, relativeTo: style)
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .font(.system(size: size, weight: .heavy).width(.condensed).leading(.tight))
+            .textCase(.uppercase)
+    }
+}
+
+extension View {
+    func posterLettering(_ size: CGFloat, relativeTo style: Font.TextStyle = .title) -> some View {
+        modifier(PosterLettering(size: size, relativeTo: style))
     }
 }
 

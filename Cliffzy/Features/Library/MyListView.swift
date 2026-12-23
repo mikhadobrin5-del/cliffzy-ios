@@ -5,33 +5,6 @@ struct MyListView: View {
 
     @State private var selection: SeriesSelection?
 
-    var body: some View {
-        NavigationStack {
-            Group {
-                if saved.isEmpty && history.isEmpty {
-                    emptyState
-                } else {
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: Theme.Spacing.section) {
-                            if !history.isEmpty {
-                                continueWatching
-                            }
-                            savedGrid
-                        }
-                        .padding(.vertical, 8)
-                    }
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Theme.Colors.bgBase)
-            .navigationTitle("My List")
-            .refreshable { await app.library.refresh() }
-        }
-        .fullScreenCover(item: $selection) { selection in
-            SeriesPlayerView(series: selection.series, startEpisode: selection.episode)
-        }
-    }
-
     private var saved: [Series] {
         app.library.favoriteSeriesIDs.compactMap(app.series(id:))
     }
@@ -40,11 +13,36 @@ struct MyListView: View {
         app.library.recentSeriesIDs.compactMap(app.series(id:))
     }
 
+    var body: some View {
+        NavigationStack {
+            Group {
+                if saved.isEmpty && history.isEmpty {
+                    emptyState
+                } else {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: Theme.Spacing.section) {
+                            if !history.isEmpty { continueWatching }
+                            savedGrid
+                        }
+                        .padding(.vertical, 8)
+                    }
+                    .refreshable { await app.library.refresh() }
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Theme.Colors.bgBase)
+            .navigationTitle("My List")
+        }
+        .fullScreenCover(item: $selection) { selection in
+            SeriesPlayerView(series: selection.series, startEpisode: selection.episode)
+        }
+    }
+
     private var emptyState: some View {
         ContentUnavailableView {
-            Label("Nothing saved yet", systemImage: "bookmark")
+            Label("Nothing here yet", systemImage: "bookmark")
         } description: {
-            Text("Tap the bookmark on any series to save it here.")
+            Text("Series you watch or save show up here.")
         } actions: {
             Button("Browse Discover") { app.selectedTab = .discover }
                 .buttonStyle(CapsuleButtonStyle())
@@ -52,80 +50,69 @@ struct MyListView: View {
     }
 
     private var continueWatching: some View {
-        VStack(alignment: .leading, spacing: Theme.Spacing.inCard) {
+        VStack(alignment: .leading, spacing: 4) {
             SectionHeader(title: "Continue watching")
-            VStack(spacing: 10) {
-                ForEach(history) { series in
-                    continueRow(series)
-                }
-            }
-            .padding(.horizontal, Theme.Spacing.margin)
+            ForEach(history) { continueRow($0) }
         }
     }
 
     private func continueRow(_ series: Series) -> some View {
         let episode = app.resumeEpisode(for: series)
         return Button {
-            selection = SeriesSelection(series: series, episode: episode)
+            open(series)
         } label: {
-            HStack(spacing: 12) {
-                PosterView(series: series, showsTitle: false, showsBadge: false)
-                    .frame(width: 56, height: 80)
-                VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 14) {
+                PosterArt(series: series)
+                    .frame(width: 62, height: 84)
+                    .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.thumb))
+                VStack(alignment: .leading, spacing: 5) {
                     Text(series.title)
-                        .font(.headline)
+                        .font(.callout.weight(.semibold))
                         .foregroundStyle(.white)
-                        .lineLimit(1)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
                     Text("Episode \(episode) of \(series.episodeCount)")
                         .font(.footnote)
-                        .foregroundStyle(Theme.Colors.textSecondary)
+                        .foregroundStyle(Theme.Colors.textTertiary)
                     ProgressLine(value: Double(episode) / Double(max(series.episodeCount, 1)), track: Theme.Colors.bgElevated)
+                        .padding(.top, 3)
                 }
-                Spacer(minLength: 8)
+                Spacer(minLength: 0)
                 Image(systemName: "play.fill")
-                    .font(.system(size: 15, weight: .bold))
+                    .font(.subheadline.weight(.bold))
                     .foregroundStyle(.white)
-                    .frame(width: 40, height: 40)
-                    .background(Theme.Colors.accent, in: Circle())
+                    .frame(width: 44, height: 44)
+                    .background(Theme.Colors.bgElevated, in: Circle())
             }
-            .padding(10)
-            .background(Theme.Colors.bgSurface, in: RoundedRectangle(cornerRadius: Theme.Radius.row))
+            .padding(.vertical, 8)
+            .padding(.horizontal, Theme.Spacing.margin)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityElement(children: .ignore)
         .accessibilityLabel("Continue \(series.title), episode \(episode) of \(series.episodeCount)")
+        .accessibilityAddTraits(.isButton)
     }
 
     private var savedGrid: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.inCard) {
             SectionHeader(title: "Saved")
             if saved.isEmpty {
-                Text("Tap the bookmark on any series to save it here.")
+                Text("Tap Save on any series and it shows up here.")
                     .font(.subheadline)
-                    .foregroundStyle(Theme.Colors.textSecondary)
+                    .foregroundStyle(Theme.Colors.textTertiary)
                     .padding(.horizontal, Theme.Spacing.margin)
             } else {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10, alignment: .top), count: 3), spacing: 16) {
-                    ForEach(saved) { series in
-                        let watched = app.library.lastEpisode[series.id]
-                        Button {
-                            selection = SeriesSelection(series: series, episode: watched ?? 1)
-                        } label: {
-                            PosterCard(
-                                series: series,
-                                meta: watched.map { "Ep \($0) of \(series.episodeCount)" } ?? "Not started",
-                                width: nil
-                            )
-                        }
-                        .buttonStyle(.plain)
-                        .contextMenu {
-                            Button("Remove from My List", systemImage: "bookmark.slash") {
-                                app.library.toggleFavorite(series.id)
-                            }
-                        }
-                    }
-                }
-                .padding(.horizontal, Theme.Spacing.margin)
+                PosterGrid(series: saved, meta: progressText, onOpen: open)
             }
         }
+    }
+
+    private func progressText(_ series: Series) -> String? {
+        app.library.lastEpisode[series.id].map { "Episode \($0) of \(series.episodeCount)" }
+    }
+
+    private func open(_ series: Series) {
+        selection = SeriesSelection(series: series, episode: app.resumeEpisode(for: series))
     }
 }

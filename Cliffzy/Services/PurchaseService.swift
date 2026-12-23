@@ -2,14 +2,6 @@ import Foundation
 import Observation
 import StoreKit
 
-/// What the paywall shows for the VIP plan, from StoreKit or from the preview store.
-struct VIPPlan: Identifiable, Hashable {
-    let id: String
-    let displayPrice: String
-    /// "week", "month", "year".
-    let periodName: String
-}
-
 /// VIP subscription through StoreKit 2. The app never opens episodes by itself: every transaction
 /// goes to the server (`POST /v1/billing/apple/verify`), which checks Apple's signature and turns
 /// VIP on for the account. Renewals and refunds also reach the server from Apple directly.
@@ -19,8 +11,13 @@ struct VIPPlan: Identifiable, Hashable {
 @MainActor
 @Observable
 final class PurchaseService {
-    static let vipProductIDs = ["com.cliffzy.vip.weekly"]
+    nonisolated static let weeklyID = "com.cliffzy.vip.weekly"
+    /// Offered only once it exists in App Store Connect; no app update needed to turn it on.
+    nonisolated static let yearlyID = "com.cliffzy.vip.yearly"
+    nonisolated static let vipProductIDs = [weeklyID, yearlyID]
 
+    /// What the paywall offers, cheapest first; empty until the App Store answers.
+    private(set) var plans: [VIPPlan]
     private(set) var products: [Product] = []
     private(set) var isPurchasing = false
     private(set) var isRestoring = false
@@ -36,6 +33,7 @@ final class PurchaseService {
         self.api = api
         self.account = account
         self.previewStore = previewStore
+        plans = previewStore ? [.preview] : []
         updatesTask = Task { [weak self] in
             for await result in Transaction.updates {
                 await self?.handle(result)
@@ -47,22 +45,25 @@ final class PurchaseService {
         updatesTask?.cancel()
     }
 
-    var plans: [VIPPlan] {
-        if !products.isEmpty {
-            return products.map { product in
-                VIPPlan(id: product.id, displayPrice: product.displayPrice, periodName: Self.periodName(product.subscription?.subscriptionPeriod))
-            }
-        }
-        return previewStore ? [VIPPlan(id: Self.vipProductIDs[0], displayPrice: "$2.99", periodName: "week")] : []
-    }
-
     func loadProducts() async {
         do {
             products = try await Product.products(for: Self.vipProductIDs).sorted { $0.price < $1.price }
-            storeError = products.isEmpty && !previewStore ? "VIP is not available in the App Store yet." : nil
+            storeError = products.isEmpty && !previewStore ? "VIP isn't available in the App Store right now." : nil
+            await refreshPlans()
         } catch {
             storeError = error.localizedDescription
         }
+    }
+
+    /// The intro price disappears for an Apple Account that has already used it.
+    private func refreshPlans() async {
+        guard !products.isEmpty else { return }
+        var updated: [VIPPlan] = []
+        for product in products {
+            let eligible = await product.subscription?.isEligibleForIntroOffer ?? false
+            updated.append(VIPPlan(product: product, eligibleForIntro: eligible))
+        }
+        plans = updated
     }
 
     /// Returns true when VIP is on after the purchase (not cancelled, not pending).
@@ -80,6 +81,7 @@ final class PurchaseService {
         switch try await product.purchase(options: [.appAccountToken(accountID)]) {
         case .success(let verification):
             try await upload(verification)
+            await refreshPlans()
             return account.isVIP
         case .userCancelled, .pending:
             return false
@@ -128,15 +130,5 @@ final class PurchaseService {
         let me = try await api.verifyAppleTransaction(result.jwsRepresentation)
         account.apply(me)
         await transaction.finish()
-    }
-
-    private static func periodName(_ period: Product.SubscriptionPeriod?) -> String {
-        switch period?.unit {
-        case .day: "day"
-        case .week: "week"
-        case .month: "month"
-        case .year: "year"
-        default: "period"
-        }
     }
 }

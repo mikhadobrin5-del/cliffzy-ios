@@ -1,47 +1,38 @@
+import StoreKit
 import SwiftUI
-import UIKit
 
+/// VIP status, the one setting, and the links App Review expects. No sign-in: the account belongs
+/// to the device, and VIP comes back through "Restore purchases".
 struct ProfileView: View {
     @Environment(AppModel.self) private var app
 
-    @State private var showSettings = false
+    @AppStorage("settings.autoplay") private var autoplay = true
+    @State private var showManage = false
     @State private var confirmDelete = false
-    @State private var deleting = false
+    @State private var working = false
     @State private var message: String?
 
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: Theme.Spacing.section) {
-                    userRow
-                    vipCard
-                    linksList
-                    accountList
+                VStack(spacing: Theme.Spacing.margin) {
+                    if app.account.isVIP { activeCard } else { offerCard }
+                    rows
                     Text("Cliffzy \(appVersion)")
-                        .font(.caption)
+                        .font(.footnote)
                         .foregroundStyle(Theme.Colors.textTertiary)
-                        .padding(.bottom, 8)
                 }
-                .padding(Theme.Spacing.margin)
+                .padding(.horizontal, Theme.Spacing.margin)
+                .padding(.vertical, 8)
             }
             .background(Theme.Colors.bgBase)
             .navigationTitle("Profile")
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        showSettings = true
-                    } label: {
-                        Image(systemName: "gearshape")
-                    }
-                    .accessibilityLabel("Settings")
-                }
-            }
-            .navigationDestination(isPresented: $showSettings) { SettingsView() }
+            .manageSubscriptionsSheet(isPresented: $showManage)
             .confirmationDialog("Delete your account?", isPresented: $confirmDelete, titleVisibility: .visible) {
                 Button("Delete account", role: .destructive) { deleteAccount() }
                 Button("Cancel", role: .cancel) {}
             } message: {
-                Text("Your watch history and My List are deleted from Cliffzy's servers. An App Store subscription is not cancelled: manage it in Settings › Apple ID › Subscriptions.")
+                Text("Your watch history and My List are deleted from Cliffzy's servers. An App Store subscription is not cancelled: use Manage subscription first.")
             }
             .alert("Cliffzy", isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) {
                 Button("OK", role: .cancel) {}
@@ -57,188 +48,112 @@ struct ProfileView: View {
         return "\(version) (\(build))"
     }
 
-    // MARK: User
-
-    private var userRow: some View {
-        HStack(spacing: 12) {
-            Image(systemName: "person.fill")
-                .font(.title2)
-                .foregroundStyle(.white)
-                .frame(width: 56, height: 56)
-                .background(Theme.Gradients.avatar, in: Circle())
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 6) {
-                    Text("Guest")
-                        .font(.headline)
-                        .foregroundStyle(.white)
-                    if app.account.isVIP { VIPBadge() }
-                }
-                Text("History, My List and VIP are saved to this device's account.")
-                    .font(.footnote)
-                    .foregroundStyle(Theme.Colors.textSecondary)
-            }
-            Spacer(minLength: 0)
-        }
-    }
-
     // MARK: VIP
 
-    private var vipCard: some View {
-        HStack(alignment: .center, spacing: 12) {
-            Image(systemName: "crown.fill")
-                .font(.title)
-                .foregroundStyle(Theme.Colors.coin)
-            VStack(alignment: .leading, spacing: 4) {
-                Text(app.account.isVIP ? "VIP · Active" : "VIP · Not active")
-                    .font(.headline)
-                    .foregroundStyle(.white)
-                Text(vipDetail)
-                    .font(.footnote)
-                    .foregroundStyle(.white.opacity(0.8))
-            }
-            Spacer(minLength: 8)
-            if app.account.isVIP {
-                Link("Manage", destination: AppConfig.manageSubscriptionsURL)
-                    .buttonStyle(CapsuleButtonStyle(fill: .white, text: .black))
-            } else {
-                Button("Get VIP") { app.paywallPresented = true }
-                    .buttonStyle(CapsuleButtonStyle(fill: .white, text: .black))
-            }
+    private var offerCard: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Watch every episode")
+                .posterLettering(40, relativeTo: .largeTitle)
+                .accessibilityAddTraits(.isHeader)
+            Text("One VIP opens every series on Cliffzy.")
+                .font(.callout.weight(.medium))
+            Button("Get VIP") { app.paywallPresented = true }
+                .buttonStyle(.cliffzy(.dark))
         }
-        .padding(Theme.Spacing.margin)
-        .background(Theme.Gradients.vipCard, in: RoundedRectangle(cornerRadius: Theme.Radius.card))
+        .foregroundStyle(Theme.Colors.vipInk)
+        .padding(20)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.Colors.vip, in: RoundedRectangle(cornerRadius: 24))
     }
 
-    private var vipDetail: String {
-        if app.account.isVIP, let until = app.account.vipUntil {
-            return "Every episode unlocked · renews or ends \(until.formatted(date: .abbreviated, time: .omitted))"
+    private var activeCard: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("VIP is on")
+                .posterLettering(40, relativeTo: .largeTitle)
+                .foregroundStyle(Theme.Colors.vip)
+                .accessibilityAddTraits(.isHeader)
+            Text(activeText)
+                .font(.callout)
+                .foregroundStyle(Theme.Colors.textSecondary)
         }
-        return "Every episode of every series unlocked"
+        .padding(20)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.Colors.vipSurface, in: RoundedRectangle(cornerRadius: 24))
+        .overlay(RoundedRectangle(cornerRadius: 24).strokeBorder(Theme.Colors.vip.opacity(0.4)))
     }
 
-    // MARK: Links
+    private var activeText: String {
+        guard let until = app.account.vipUntil else { return "Every episode is open." }
+        return "Every episode is open. This period ends \(until.formatted(.dateTime.month(.wide).day()))."
+    }
 
-    private var linksList: some View {
+    // MARK: Rows
+
+    private var rows: some View {
         VStack(spacing: 0) {
-            Button {
-                Task {
-                    do {
-                        try await app.purchases.restore()
-                        message = app.account.isVIP ? "VIP is restored." : "No active VIP subscription was found for this Apple ID."
-                    } catch {
-                        message = error.localizedDescription
-                    }
-                }
-            } label: {
-                ProfileRow(icon: "arrow.clockwise", title: "Restore purchases", showsChevron: false)
+            Toggle("Autoplay next episode", isOn: $autoplay)
+                .tint(Theme.Colors.accent)
+                .padding(.horizontal, 16)
+                .frame(minHeight: 54)
+            if app.account.isVIP {
+                button("Manage subscription") { showManage = true }
             }
-            divider
-            Link(destination: URL(string: "mailto:\(AppConfig.supportEmail)")!) {
-                ProfileRow(icon: "questionmark.circle", title: "Help & support")
-            }
-            divider
-            Link(destination: AppConfig.termsURL) {
-                ProfileRow(icon: "doc.text", title: "Terms of Use")
-            }
-            divider
-            Link(destination: AppConfig.privacyURL) {
-                ProfileRow(icon: "hand.raised", title: "Privacy Policy")
-            }
+            button("Restore purchases") { restore() }
+            link("Help and support", URL(string: "mailto:\(AppConfig.supportEmail)")!)
+            link("Terms of Use", AppConfig.termsURL)
+            link("Privacy Policy", AppConfig.privacyURL)
+            // Account deletion inside the app (App Review Guideline 5.1.1(v)).
+            button("Delete account", color: Theme.Colors.destructive) { confirmDelete = true }
         }
+        .disabled(working)
         .buttonStyle(.plain)
-        .background(Theme.Colors.bgSurface, in: RoundedRectangle(cornerRadius: Theme.Radius.row))
+        .foregroundStyle(.white)
+        .background(Theme.Colors.bgSurface, in: RoundedRectangle(cornerRadius: Theme.Radius.card))
     }
 
-    /// Account deletion inside the app (App Review Guideline 5.1.1(v)).
-    private var accountList: some View {
-        Button {
-            confirmDelete = true
-        } label: {
-            HStack(spacing: 12) {
-                if deleting {
-                    ProgressView().frame(width: 24)
-                } else {
-                    Image(systemName: "trash").frame(width: 24)
-                }
-                Text("Delete account")
-                Spacer()
-            }
-            .foregroundStyle(Theme.Colors.accent)
-            .padding(.horizontal, Theme.Spacing.margin)
-            .frame(minHeight: 50)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .disabled(deleting)
-        .background(Theme.Colors.bgSurface, in: RoundedRectangle(cornerRadius: Theme.Radius.row))
+    private func button(_ title: String, color: Color = .white, action: @escaping () -> Void) -> some View {
+        Button(action: action) { row(title, color: color) }
     }
 
-    private var divider: some View {
-        Divider().overlay(Theme.Colors.borderSubtle).padding(.leading, 52)
+    private func link(_ title: String, _ url: URL) -> some View {
+        Link(destination: url) { row(title, color: .white) }
+    }
+
+    private func row(_ title: String, color: Color) -> some View {
+        HStack {
+            Text(title).foregroundStyle(color)
+            Spacer()
+            Image(systemName: "chevron.right")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(Theme.Colors.textTertiary)
+                .accessibilityHidden(true)
+        }
+        .padding(.horizontal, 16)
+        .frame(minHeight: 54)
+        .contentShape(Rectangle())
+        .overlay(alignment: .top) {
+            Theme.Colors.borderSubtle.frame(height: 1)
+        }
+    }
+
+    private func restore() {
+        working = true
+        Task {
+            message = await app.restorePurchases()
+            working = false
+        }
     }
 
     private func deleteAccount() {
-        deleting = true
+        working = true
         Task {
-            defer { deleting = false }
             do {
                 try await app.deleteAccount()
                 message = "Your account and its data were deleted."
             } catch {
                 message = error.localizedDescription
             }
+            working = false
         }
-    }
-}
-
-private struct ProfileRow: View {
-    let icon: String
-    let title: LocalizedStringKey
-    var detail: String?
-    var showsChevron = true
-
-    var body: some View {
-        HStack(spacing: 12) {
-            Image(systemName: icon)
-                .font(.body)
-                .foregroundStyle(Theme.Colors.textSecondary)
-                .frame(width: 24)
-            Text(title)
-                .font(.body)
-                .foregroundStyle(.white)
-            Spacer()
-            if let detail {
-                Text(detail)
-                    .font(.subheadline)
-                    .foregroundStyle(Theme.Colors.textTertiary)
-            }
-            if showsChevron {
-                Image(systemName: "chevron.right")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(Theme.Colors.textTertiary)
-            }
-        }
-        .padding(.horizontal, Theme.Spacing.margin)
-        .frame(minHeight: 50)
-        .contentShape(Rectangle())
-    }
-}
-
-struct SettingsView: View {
-    @AppStorage("settings.autoplay") private var autoplay = true
-
-    var body: some View {
-        Form {
-            Section {
-                Toggle("Autoplay next episode", isOn: $autoplay)
-            }
-            Section {
-                Link("Delete your data on the web", destination: AppConfig.deleteDataURL)
-            }
-        }
-        .scrollContentBackground(.hidden)
-        .background(Theme.Colors.bgBase)
-        .navigationTitle("Settings")
-        .navigationBarTitleDisplayMode(.inline)
     }
 }

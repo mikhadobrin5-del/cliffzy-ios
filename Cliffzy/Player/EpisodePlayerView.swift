@@ -28,7 +28,7 @@ struct EpisodePlayerView<Overlay: View>: View {
     var body: some View {
         ZStack {
             if let backdrop {
-                PosterBackdrop(series: backdrop).ignoresSafeArea()
+                PosterArt(series: backdrop).ignoresSafeArea()
             }
             VideoSurface(player: player)
                 .ignoresSafeArea()
@@ -82,6 +82,10 @@ struct EpisodePlayerView<Overlay: View>: View {
             info.isPaused = false
             info.controlsVisible = true
             lastInteraction = .now
+            // Coming back to an episode that had played to its end starts it over.
+            if let duration = player.currentItem?.duration, duration.isNumeric, player.currentTime() >= duration {
+                player.seek(to: .zero)
+            }
             player.play()
         } else {
             player.pause()

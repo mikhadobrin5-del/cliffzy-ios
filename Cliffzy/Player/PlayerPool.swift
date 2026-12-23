@@ -26,6 +26,16 @@ final class PlayerPool {
     /// The server refused the link (402: VIP needed, or another error); the UI shows the lock or a retry.
     var onFailure: ((Episode, Error) -> Void)?
 
+    /// Playback speed for every player; `play()` starts at this rate.
+    var rate: Float = 1 {
+        didSet {
+            for entry in entries.values {
+                entry.player.defaultRate = rate
+                if entry.player.timeControlStatus != .paused { entry.player.rate = rate }
+            }
+        }
+    }
+
     init(capacity: Int = 5) {
         self.capacity = capacity
     }
@@ -43,6 +53,7 @@ final class PlayerPool {
         }
         let player = AVPlayer()
         player.automaticallyWaitsToMinimizeStalling = true
+        player.defaultRate = rate
         entries[episode.id] = Entry(player: player)
         touch(episode.id)
         load(episode)

@@ -5,7 +5,7 @@
 
 ## Запуск в симуляторе
 
-Нужен Mac с Xcode 16 или новее (App Store → Xcode) и Homebrew (https://brew.sh).
+Нужен Mac с Xcode 26 или новее (App Store → Xcode) и Homebrew (https://brew.sh).
 
 1. Открой Терминал и выполни:
    ```bash
@@ -16,13 +16,14 @@
    xcodegen generate
    open Cliffzy.xcodeproj
    ```
-2. В Xcode сверху выбери схему **Cliffzy** и симулятор, например **iPhone 16 Pro**.
+2. В Xcode сверху выбери схему **Cliffzy** и симулятор, например **iPhone 17 Pro**.
 3. Нажми **Run** (▶ или `Cmd+R`). Первая сборка занимает пару минут, потом откроется симулятор.
 
 Обычный запуск берёт сериалы с настоящего сервера. Покупка VIP в симуляторе идёт через файл
 `StoreKit/Cliffzy.storekit` (деньги не списываются), но сервер принимает только настоящие покупки Apple,
 поэтому полностью VIP проверяется в TestFlight. С аргументом запуска `-CliffzyScreen feed` (или series, locked,
-episodes, paywall, discover, mylist, profile) приложение работает с демо-сервером в памяти, там VIP бесплатный.
+episodes, paywall, discover, mylist, profile) приложение работает с демо-сервером в памяти, там VIP бесплатный;
+если добавить `-CliffzyServer live`, тот же экран откроется с настоящим каталогом.
 Юнит-тесты: `Cmd+U`.
 
 Без Xcode-проекта: в GitHub → Actions → последний зелёный запуск → артефакт **Cliffzy-Simulator**.

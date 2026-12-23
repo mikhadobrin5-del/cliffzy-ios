@@ -19,8 +19,11 @@ permissions:
   contents: write
 
 jobs:
+  # App Store Connect only takes builds made with the iOS 26 SDK (Xcode 26) since 2026-04-28.
+  # MAC_RUNNER (repository variable) picks another image, for example macos-26-intel, when GitHub
+  # is short of Apple silicon machines.
   build:
-    runs-on: macos-15
+    runs-on: ${{ vars.MAC_RUNNER || 'macos-26' }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -81,17 +84,28 @@ jobs:
             sleep 9
             xcrun simctl io "$UDID" screenshot "screenshots/$screen.png"
           done
-          # The real server (cliffzy-api): the feed with the live catalog.
-          xcrun simctl terminate "$UDID" com.cliffzy.app || true
-          xcrun simctl launch "$UDID" com.cliffzy.app
-          sleep 25
-          xcrun simctl io "$UDID" screenshot "screenshots/live-feed.png"
+          # The same screens with the live catalog from cliffzy-api. Key art of the real series stays
+          # in a short-lived artifact and is not pushed to the ci-screenshots branch.
+          mkdir -p live
+          for screen in feed series episodes locked discover profile; do
+            xcrun simctl terminate "$UDID" com.cliffzy.app || true
+            xcrun simctl launch "$UDID" com.cliffzy.app -CliffzyScreen "$screen" -CliffzyServer live
+            sleep 15
+            xcrun simctl io "$UDID" screenshot "live/$screen.png"
+          done
 
       - uses: actions/upload-artifact@v4
         if: success()
         with:
           name: Cliffzy-Screenshots
           path: screenshots
+
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: Cliffzy-Screenshots-Live
+          path: live
+          retention-days: 7
 
       - name: Publish screenshots to the ci-screenshots branch
         if: success()
@@ -123,7 +137,7 @@ jobs:
   testflight:
     needs: build
     if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.testflight)
-    runs-on: macos-15
+    runs-on: ${{ vars.MAC_RUNNER || 'macos-26' }}
     timeout-minutes: 45
     env:
       ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
