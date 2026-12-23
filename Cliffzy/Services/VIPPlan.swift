@@ -90,8 +90,7 @@ extension VIPPlan {
     /// Stand-in for demo screens, where there is no App Store.
     static let preview = VIPPlan(
         id: PurchaseService.weeklyID,
-        displayPrice: "$9.99",
-        period: "week",
-        intro: IntroOffer(displayPrice: "$2.99", length: "week")
+        displayPrice: "$2.99",
+        period: "week"
     )
 }
