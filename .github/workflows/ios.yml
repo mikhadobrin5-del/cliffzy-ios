@@ -66,6 +66,25 @@ jobs:
           grep -E "error:|Test Case .* failed|Executed|\*\* .* \*\*" xcodebuild.log | tail -150 || true
           exit $status
 
+      # Does not block the build: the server can be down while the code is fine.
+      - name: Real server check
+        if: success()
+        continue-on-error: true
+        env:
+          TEST_RUNNER_CLIFFZY_LIVE: "1"
+        run: |
+          status=0
+          xcodebuild test-without-building \
+            -project Cliffzy.xcodeproj \
+            -scheme Cliffzy \
+            -destination "id=${{ steps.sim.outputs.udid }}" \
+            -derivedDataPath build \
+            -only-testing:CliffzyTests/LiveServerTests \
+            > live.log 2>&1 || status=$?
+          grep -E "^LIVE|error:|Executed" live.log || true
+          [ $status -eq 0 ] || echo "::warning::The app could not play the catalog from the real server"
+          exit $status
+
       - name: Package simulator app
         if: success()
         run: |
