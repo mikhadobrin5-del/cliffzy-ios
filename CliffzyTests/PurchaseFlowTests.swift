@@ -65,6 +65,8 @@ final class PurchaseFlowTests: XCTestCase {
         await store.loadProducts()
         if store.plans.isEmpty {
             print("LIVE StoreKit testing gives no products here: \(store.storeError ?? "no error")")
+            // CI runs these on a simulator that must have it.
+            if ProcessInfo.processInfo.environment["CLIFFZY_STORE"] == "1" { XCTFail("no products from Cliffzy.storekit") }
             throw XCTSkip("This simulator has no StoreKit testing")
         }
         return (store, account)

@@ -23,8 +23,9 @@
 `StoreKit/Cliffzy.storekit` (деньги не списываются), но сервер принимает только настоящие покупки Apple,
 поэтому полностью VIP проверяется в TestFlight. С аргументом запуска `-CliffzyScreen feed` (или series, locked,
 episodes, paywall, discover, mylist, profile) приложение работает с демо-сервером в памяти, там VIP бесплатный;
-если добавить `-CliffzyServer live`, тот же экран откроется с настоящим каталогом.
-Юнит-тесты: `Cmd+U`.
+если добавить `-CliffzyServer live`, тот же экран откроется с настоящим каталогом. `-CliffzyServer demo` включает
+демо-сервер для обычного запуска.
+Тесты: `Cmd+U`. `CliffzyTests` проверяют логику и покупки, `CliffzyUITests` проходят приложение как зритель на демо-сервере.
 
 Без Xcode-проекта: в GitHub → Actions → последний зелёный запуск → артефакт **Cliffzy-Simulator**.
 Распакуй и выполни `xcrun simctl install booted Cliffzy.app` при запущенном симуляторе
@@ -47,6 +48,7 @@ episodes, paywall, discover, mylist, profile) приложение работа�
 | `Cliffzy/Player` | Пул AVPlayer: подписанные ссылки с сервера, предзагрузка соседних серий |
 | `Cliffzy/DesignSystem` | Цвета, кнопки, бейджи по спецификации из Figma |
 | `Cliffzy/Features` | Экраны: лента, главная и поиск, плеер сериала, серии, пейволл, мой список, профиль |
+| `appstore` | Тексты и ответы для App Store Connect |
 | `Cliffzy/Resources` | Иконка, экран запуска, Info.plist, PrivacyInfo.xcprivacy |
 
 ## Что дальше
