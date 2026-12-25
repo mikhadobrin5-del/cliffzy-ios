@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit.UIGestureRecognizerSubclass
 
 /// Full-screen series player: swipe up for the next episode. A locked episode shows the VIP offer in
 /// place, and the page after the last episode leads into the next series.
@@ -477,7 +478,7 @@ final class TouchTrace: UIGestureRecognizer, UIGestureRecognizerDelegate {
         installed = recognizer
     }
 
-    nonisolated func gestureRecognizer(_ first: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
+    func gestureRecognizer(_ first: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
         guard let touch = touches.first else { return }
