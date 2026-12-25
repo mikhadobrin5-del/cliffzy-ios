@@ -5,7 +5,7 @@ import AVFoundation
 /// Video links are signed by the server and live about 6 hours, so a player is handed out at once
 /// and gets its item when the link arrives (AVPlayer starts as soon as an item is set if `play()`
 /// was already called). A link close to expiry is fetched again before reuse. Players are keyed by
-/// episode ID and evicted least-recently-used, never while they play.
+/// episode ID and evicted least-recently-used, never while they play or are the video on screen.
 @MainActor
 final class PlayerPool {
     typealias Resolver = @Sendable (Episode) async throws -> PlaybackLink
@@ -34,6 +34,9 @@ final class PlayerPool {
 
     private var entries: [String: Entry] = [:]
     private var order: [String] = []
+    /// The episode played last. It stays when it is paused or has just ended: its page still needs the
+    /// position, and a paused video must not start over.
+    private var current: String?
     /// Where to start an episode that has not been loaded yet.
     private var startPositions: [String: Double] = [:]
     private var preloading: Task<Void, Never>?
@@ -116,6 +119,7 @@ final class PlayerPool {
     func play(_ episode: Episode, owner: UUID) {
         let player = player(for: episode)
         entries[episode.id]?.owner = owner
+        current = episode.id
         // An episode that had played to its end starts over.
         if let duration = player.currentItem?.duration, duration.isNumeric, player.currentTime() >= duration {
             seek(player, to: 0)
@@ -173,13 +177,6 @@ final class PlayerPool {
         return player.currentTime().seconds
     }
 
-    /// TEMPORARY: for the diagnosis run.
-    func describe(_ episode: Episode) -> String {
-        guard let entry = entries[episode.id] else { return "no player" }
-        let item = entry.player.currentItem
-        return "time \(entry.player.currentTime().seconds), item \(item.map { "\($0.currentTime().seconds) of \($0.duration.seconds)" } ?? "none"), status \(entry.player.timeControlStatus.rawValue)"
-    }
-
     /// nil until the video has loaded.
     func duration(of episode: Episode) -> Double? {
         guard let duration = entries[episode.id]?.player.currentItem?.duration, duration.isNumeric else { return nil }
@@ -202,6 +199,7 @@ final class PlayerPool {
         }
         entries.removeAll()
         order.removeAll()
+        current = nil
         startPositions.removeAll()
     }
 
@@ -255,7 +253,7 @@ final class PlayerPool {
 
     private func evictIfNeeded() {
         while order.count > capacity {
-            guard let index = order.dropLast().firstIndex(where: { entries[$0]?.player.timeControlStatus == .paused }) else { return }
+            guard let index = order.dropLast().firstIndex(where: { $0 != current && entries[$0]?.player.timeControlStatus == .paused }) else { return }
             let id = order.remove(at: index)
             entries[id]?.task?.cancel()
             entries[id] = nil

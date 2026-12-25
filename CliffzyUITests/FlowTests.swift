@@ -62,6 +62,22 @@ class DemoAppTestCase: XCTestCase {
         visible.tap()
     }
 
+    /// Taps a button on a page that slides in by itself. XCTest works out where to tap before it taps,
+    /// so on a page that still moves the tap lands beside the button.
+    func tapOnceStill(_ element: XCUIElement, seconds: Double = 60, file: StaticString = #filePath, line: UInt = #line) {
+        waitFor(element, seconds: seconds, file: file, line: line)
+        let window = app.windows.firstMatch.frame
+        let deadline = Date().addingTimeInterval(20)
+        var last = CGRect.null
+        while Date() < deadline {
+            let frame = element.frame
+            if frame == last, window.contains(frame) { break }
+            last = frame
+            usleep(300_000)
+        }
+        element.tap()
+    }
+
     func openFirstSeries() {
         waitForVideo()
         tapVisible("Watch all 40 episodes")
@@ -119,8 +135,7 @@ final class FlowTests: DemoAppTestCase {
         waitFor(button("Episode 40, Open"))
         button("Episode 40, Open").tap()
         waitFor(text("Episode 40 of 40"))
-        waitFor(button("Watch episode 1"), seconds: 60)
-        button("Watch episode 1").tap()
+        tapOnceStill(button("Watch episode 1"))
         waitFor(text("Episode 1 of 32"))
         waitForVideo()
         button("Back").tap()

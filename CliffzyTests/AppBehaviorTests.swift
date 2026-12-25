@@ -118,6 +118,22 @@ final class AppBehaviorTests: XCTestCase {
         XCTAssertTrue(pool.player(for: episodes[0]) === first)
     }
 
+    /// An episode that has just ended is paused; losing its player lost the end of the series.
+    func testPoolKeepsTheEpisodeOnScreenWhenItStops() {
+        let pool = PlayerPool(capacity: 2)
+        let episodes = (1...6).map { Episode(seriesID: "a", number: $0, duration: 10, access: .free) }
+        let page = UUID()
+        pool.play(episodes[0], owner: page)
+        let first = pool.player(for: episodes[0])
+        pool.pause(episodes[0], owner: page)
+        episodes.dropFirst().forEach { _ = pool.player(for: $0) }
+        XCTAssertTrue(pool.player(for: episodes[0]) === first)
+        // The next episode takes its place, and the old one may go.
+        pool.play(episodes[1], owner: page)
+        episodes.dropFirst().forEach { _ = pool.player(for: $0) }
+        XCTAssertFalse(pool.player(for: episodes[0]) === first)
+    }
+
     func testLostConnectionIsAPlainSentence() {
         XCTAssertEqual(URLError(.notConnectedToInternet).viewerMessage, "You're offline. Check the connection and try again.")
         XCTAssertFalse(APIError.invalidResponse.viewerMessage.isEmpty)
