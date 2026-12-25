@@ -143,6 +143,10 @@ struct SeriesPlayerView: View {
                 backdrop: shown,
                 onFinished: {
                     app.episodeFinished()
+                    trace("finished \(episode.number)")
+                    #if DEBUG
+                    if UserDefaults.standard.bool(forKey: "CliffzyMarkFirst"), episode.number == shown.episodeCount { app.library.markFinished(shown.id) }
+                    #endif
                     if autoplay { move(to: episode.number + 1) }
                 }
             ) { info, seek in
@@ -229,6 +233,7 @@ struct SeriesPlayerView: View {
     // MARK: Moving between episodes
 
     private func episodeDidChange(from previous: Int?) {
+        trace("page \(previous.map(String.init) ?? "nil") -> \(currentNumber.map(String.init) ?? "nil") of \(shown.id), position \(previous.flatMap { shown.episode(number: $0) }.map { seconds(of: $0) } ?? -1)")
         saveProgress(of: previous)
         guard let number = currentNumber, let episode = shown.episode(number: number) else {
             app.players.pauseAll()
@@ -266,6 +271,19 @@ struct SeriesPlayerView: View {
         return position.isFinite ? max(Int(position), 0) : 0
     }
 
+    /// TEMPORARY: what the player did, for the diagnosis run.
+    private func trace(_ text: String) {
+        #if DEBUG
+        guard let name = UserDefaults.standard.string(forKey: "CliffzyTrace") else { return }
+        let line = "TRACE \(name) \(String(format: "%.2f", Date().timeIntervalSince1970)) \(text)\n"
+        NSLog("%@", line)
+        guard let file = FileHandle(forWritingAtPath: "/tmp/cliffzy-trace.txt") else { return }
+        file.seekToEndOfFile()
+        file.write(Data(line.utf8))
+        try? file.close()
+        #endif
+    }
+
     private func upNextTitle(_ next: Series) -> String {
         if app.library.finishedSeriesIDs.contains(next.id) { return "Watch again" }
         let episode = app.resumeEpisode(for: next)
@@ -283,6 +301,7 @@ struct SeriesPlayerView: View {
     }
 
     private func open(_ next: Series) {
+        trace("open \(next.id)")
         let start = app.resumeEpisode(for: next)
         following = next
         loaded = nil
