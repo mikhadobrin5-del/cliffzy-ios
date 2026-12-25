@@ -16,4 +16,8 @@ xcodebuild test-without-building \
   "${only[@]}" \
   > "test-$name.log" 2>&1 || status=$?
 grep -E "^LIVE|error:|Test Case .*(passed|failed|skipped)|Executed [0-9]+ test|Testing failed|\*\* .* \*\*" "test-$name.log" | awk '!seen[$0]++' | tail -150
+if [ $status -ne 0 ]; then
+  echo "--- What the tests did:"
+  grep -E "^ *t = .*(Start Test|Tap|Swipe|Scroll|Waiting|idle|Synthesize)" "test-$name.log" | cut -c1-200 | tail -150
+fi
 exit $status
