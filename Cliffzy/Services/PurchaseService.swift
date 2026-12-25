@@ -58,6 +58,7 @@ final class PurchaseService {
         self.account = account
         self.previewStore = previewStore
         plans = previewStore ? [.preview] : []
+        if previewStore { return }
         updatesTask = Task { [weak self] in
             for await result in Transaction.updates {
                 await self?.handle(result)
@@ -70,9 +71,11 @@ final class PurchaseService {
     }
 
     func loadProducts() async {
+        // The demo store sells without Apple, also on a device where StoreKit testing left its products.
+        if previewStore { return }
         do {
             products = try await Product.products(for: Self.vipProductIDs).sorted { $0.price < $1.price }
-            storeError = products.isEmpty && !previewStore ? "VIP isn't available in the App Store right now." : nil
+            storeError = products.isEmpty ? "VIP isn't available in the App Store right now." : nil
             await refreshPlans()
         } catch {
             storeError = error.viewerMessage
@@ -152,7 +155,7 @@ final class PurchaseService {
     @discardableResult
     func syncWithServer() async -> Error? {
         var failure: Error?
-        if !previewStore || !products.isEmpty {
+        if !previewStore {
             for await result in Transaction.currentEntitlements {
                 guard case .verified(let transaction) = result, Self.vipProductIDs.contains(transaction.productID) else { continue }
                 do { try await upload(result) } catch { failure = error }
