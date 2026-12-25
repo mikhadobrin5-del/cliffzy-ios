@@ -242,8 +242,6 @@ jobs:
           status=0
           .github/scripts/test.sh flows "${{ steps.sim.outputs.udid }}" CliffzyUITests/DiagnoseTests || status=$?
           echo "--- Player trace"; cat /tmp/cliffzy-trace.txt
-          echo "--- Player trace from the system log"
-          xcrun simctl spawn "${{ steps.sim.outputs.udid }}" log show --last 35m --style compact --predicate 'eventMessage BEGINSWITH "TRACE"' | tail -200 || true
           echo "--- Steps"
           grep -E "^ *t = .*(Start Test|Tap|Scroll|idle|Synthesize|hit point)" test-flows.log | cut -c1-180 | tail -400
           exit $status

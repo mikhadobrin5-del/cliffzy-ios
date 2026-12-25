@@ -143,10 +143,8 @@ struct SeriesPlayerView: View {
                 backdrop: shown,
                 onFinished: {
                     app.episodeFinished()
-                    trace("finished \(episode.number)")
-                    #if DEBUG
-                    if UserDefaults.standard.bool(forKey: "CliffzyMarkFirst"), episode.number == shown.episodeCount { app.library.markFinished(shown.id) }
-                    #endif
+                    trace("finished \(episode.number), \(app.players.describe(episode))")
+                    if episode.number == shown.episodeCount { app.library.markFinished(shown.id) }
                     if autoplay { move(to: episode.number + 1) }
                 }
             ) { info, seek in
@@ -233,7 +231,7 @@ struct SeriesPlayerView: View {
     // MARK: Moving between episodes
 
     private func episodeDidChange(from previous: Int?) {
-        trace("page \(previous.map(String.init) ?? "nil") -> \(currentNumber.map(String.init) ?? "nil") of \(shown.id), position \(previous.flatMap { shown.episode(number: $0) }.map { seconds(of: $0) } ?? -1)")
+        trace("page \(previous.map(String.init) ?? "nil") -> \(currentNumber.map(String.init) ?? "nil") of \(shown.id), \(previous.flatMap { shown.episode(number: $0) }.map { app.players.describe($0) } ?? "-")")
         saveProgress(of: previous)
         guard let number = currentNumber, let episode = shown.episode(number: number) else {
             app.players.pauseAll()
@@ -275,12 +273,8 @@ struct SeriesPlayerView: View {
     private func trace(_ text: String) {
         #if DEBUG
         guard let name = UserDefaults.standard.string(forKey: "CliffzyTrace") else { return }
-        let line = "TRACE \(name) \(String(format: "%.2f", Date().timeIntervalSince1970)) \(text)\n"
-        NSLog("%@", line)
-        guard let file = FileHandle(forWritingAtPath: "/tmp/cliffzy-trace.txt") else { return }
-        file.seekToEndOfFile()
-        file.write(Data(line.utf8))
-        try? file.close()
+        TouchTrace.write("\(name) \(text)")
+        TouchTrace.install()
         #endif
     }
 
@@ -457,3 +451,48 @@ private struct UpNextView: View {
             }
     }
 }
+
+#if DEBUG
+/// TEMPORARY: where a touch lands and whether the page under it is still sliding.
+@MainActor
+final class TouchTrace: UIGestureRecognizer, UIGestureRecognizerDelegate {
+    private static var installed: TouchTrace?
+
+    static func write(_ text: String) {
+        let line = "TRACE \(String(format: "%.2f", Date().timeIntervalSince1970)) \(text)\n"
+        guard let file = FileHandle(forWritingAtPath: "/tmp/cliffzy-trace.txt") else { return }
+        file.seekToEndOfFile()
+        file.write(Data(line.utf8))
+        try? file.close()
+    }
+
+    static func install() {
+        guard installed == nil,
+              let window = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first else { return }
+        let recognizer = TouchTrace(target: nil, action: nil)
+        recognizer.cancelsTouchesInView = false
+        recognizer.delaysTouchesEnded = false
+        recognizer.delegate = recognizer
+        window.addGestureRecognizer(recognizer)
+        installed = recognizer
+    }
+
+    nonisolated func gestureRecognizer(_ first: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        guard let touch = touches.first else { return }
+        let point = touch.location(in: nil)
+        var parts = ["touch y=\(Int(point.y))"]
+        var view = touch.view
+        while let current = view {
+            if let scroll = current as? UIScrollView, scroll.bounds.height > 0 {
+                let shown = scroll.layer.presentation()?.bounds.minY ?? -1
+                parts.append(String(format: "page %.3f drawn %.3f decelerating %d", scroll.contentOffset.y / scroll.bounds.height, shown / scroll.bounds.height, scroll.isDecelerating ? 1 : 0))
+            }
+            view = current.superview
+        }
+        Self.write(parts.joined(separator: ", "))
+        state = .failed
+    }
+}
+#endif

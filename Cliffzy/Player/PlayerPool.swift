@@ -173,6 +173,13 @@ final class PlayerPool {
         return player.currentTime().seconds
     }
 
+    /// TEMPORARY: for the diagnosis run.
+    func describe(_ episode: Episode) -> String {
+        guard let entry = entries[episode.id] else { return "no player" }
+        let item = entry.player.currentItem
+        return "time \(entry.player.currentTime().seconds), item \(item.map { "\($0.currentTime().seconds) of \($0.duration.seconds)" } ?? "none"), status \(entry.player.timeControlStatus.rawValue)"
+    }
+
     /// nil until the video has loaded.
     func duration(of episode: Episode) -> Double? {
         guard let duration = entries[episode.id]?.player.currentItem?.duration, duration.isNumeric else { return nil }
