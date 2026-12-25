@@ -34,7 +34,8 @@ enum DemoMedia {
 
         let draft = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).mp4")
         let size = CGSize(width: 360, height: 640)
-        let fps: Int32 = 10
+        // Few frames: a build machine without a video encoder takes many seconds for a smooth clip.
+        let fps: Int32 = 2
         guard let frame = art(index, size: size, label: "\(episode)").cgImage else { throw APIError.invalidResponse }
 
         let writer = try AVAssetWriter(outputURL: draft, fileType: .mp4)

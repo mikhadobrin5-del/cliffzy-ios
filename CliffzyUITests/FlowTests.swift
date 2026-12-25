@@ -25,14 +25,23 @@ class DemoAppTestCase: XCTestCase {
 
     var video: XCUIElement { app.descendants(matching: .any).matching(identifier: "video").firstMatch }
 
-    func waitForVideo(_ value: String = "Playing", seconds: Double = 40, file: StaticString = #filePath, line: UInt = #line) {
+    var isPlaying: Bool { video.exists && video.value as? String == "Playing" }
+
+    /// What a failure message says was on screen.
+    var screen: String {
+        "video \(video.exists ? "\(video.value ?? "?")" : "missing"), texts: " + app.staticTexts.allElementsBoundByIndex.prefix(12).map(\.label).joined(separator: " | ")
+    }
+
+    /// Long enough for a busy build machine, which also draws the clips itself.
+    func waitForVideo(_ value: String = "Playing", seconds: Double = 60, file: StaticString = #filePath, line: UInt = #line) {
         let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == true AND value == %@", value), object: video)
         let result = XCTWaiter().wait(for: [ready], timeout: seconds)
-        XCTAssertEqual(result, .completed, "video is \(video.exists ? "\(video.value ?? "?")" : "missing"), expected \(value)", file: file, line: line)
+        XCTAssertEqual(result, .completed, result == .completed ? "" : "expected \(value), got \(screen)", file: file, line: line)
     }
 
     func waitFor(_ element: XCUIElement, seconds: Double = 15, file: StaticString = #filePath, line: UInt = #line) {
-        XCTAssertTrue(element.waitForExistence(timeout: seconds), "\(element) did not appear", file: file, line: line)
+        let appeared = element.waitForExistence(timeout: seconds)
+        XCTAssertTrue(appeared, appeared ? "" : "\(element) did not appear, got \(screen)", file: file, line: line)
     }
 
     func text(_ value: String) -> XCUIElement { app.staticTexts[value].firstMatch }
@@ -207,9 +216,9 @@ final class FlowTests: DemoAppTestCase {
     }
 
     func testAutoplayOffStopsAtTheEndAndReplays() {
-        launch(clip: 8, autoplay: false)
+        launch(clip: 25, autoplay: false)
         openFirstSeries()
-        waitForVideo("Paused", seconds: 30)
+        waitForVideo("Paused", seconds: 60)
         XCTAssertTrue(text("Episode 1 of 40").exists)
         video.tap()
         waitForVideo(seconds: 10)
@@ -237,13 +246,14 @@ final class FlowTests: DemoAppTestCase {
 
     /// The first tries can fail again: the button has to come back each time.
     private func tryAgainUntilItPlays() {
-        for _ in 1...3 {
-            waitFor(button("Try again"), seconds: 20)
-            button("Try again").tap()
-            let playing = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == true AND value == 'Playing'"), object: video)
-            if XCTWaiter().wait(for: [playing], timeout: 10) == .completed { return }
+        let again = button("Try again")
+        waitFor(again, seconds: 30)
+        let deadline = Date().addingTimeInterval(120)
+        while !isPlaying, Date() < deadline {
+            if again.exists, again.isHittable { again.tap() }
+            usleep(500_000)
         }
-        XCTFail("the video never started")
+        XCTAssertTrue(isPlaying, "the video never started, got \(screen)")
     }
 }
 
@@ -252,10 +262,16 @@ final class FlowTests: DemoAppTestCase {
 final class LayoutTests: DemoAppTestCase {
     private func assertReachable(_ labels: [String], file: StaticString = #filePath, line: UInt = #line) {
         let window = app.windows.firstMatch.frame
+        // A page may still be sliding in.
+        let deadline = Date().addingTimeInterval(15)
         for label in labels {
-            let element = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", label)).allElementsBoundByIndex
-                .first { window.contains($0.frame) && $0.isHittable }
-            XCTAssertNotNil(element, "\(label) is not fully on screen", file: file, line: line)
+            let matches = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", label))
+            var reachable = false
+            repeat {
+                reachable = matches.allElementsBoundByIndex.contains { window.contains($0.frame) && $0.isHittable }
+                if !reachable { usleep(500_000) }
+            } while !reachable && Date() < deadline
+            XCTAssertTrue(reachable, "\(label) is not fully on screen", file: file, line: line)
         }
     }
 
@@ -264,6 +280,7 @@ final class LayoutTests: DemoAppTestCase {
         waitForVideo()
         assertReachable(["Get VIP", "Like", "Save", "Episodes", "Share", "Watch all 40 episodes", "For You", "Profile"])
         tapVisible("Watch all 40 episodes")
+        waitFor(text("Episode 1 of 40"))
         waitForVideo()
         assertReachable(["Back", "Playback speed", "Like", "Save", "Episodes", "Share"])
     }

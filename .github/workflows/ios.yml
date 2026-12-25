@@ -92,10 +92,6 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: .github/scripts/test.sh unit "${{ steps.sim.outputs.udid }}" CliffzyTests
 
-      - name: Every path through the app
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: .github/scripts/test.sh flows "${{ steps.sim.outputs.udid }}" CliffzyUITests/FlowTests CliffzyUITests/LayoutTests
-
       - name: Layout on the smallest iPhone
         if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.small.outputs.udid != '' }}
         run: .github/scripts/test.sh small "${{ steps.small.outputs.udid }}" CliffzyUITests/LayoutTests
@@ -191,10 +187,10 @@ jobs:
           name: xcodebuild-log
           path: "*.log"
 
-  # Buying, Ask to Buy, a lost server answer and reinstall against Apple's simulated App Store.
-  # On its own because the iOS 26.5 simulator ignores StoreKit test files outside Xcode
-  # (https://developer.apple.com/forums/thread/826971); iOS 26.2 reads them.
-  purchases:
+  # The app as a viewer uses it, and purchases against Apple's simulated App Store: buying, Ask to Buy,
+  # a lost server answer, reinstall. On iOS 26.2 because the iOS 26.5 simulator ignores StoreKit
+  # test files outside Xcode (https://developer.apple.com/forums/thread/826971).
+  flows:
     runs-on: ${{ vars.MAC_RUNNER || 'macos-26' }}
     timeout-minutes: 40
     steps:
@@ -223,6 +219,7 @@ jobs:
           echo "udid=$UDID" >> "$GITHUB_OUTPUT"
 
       - name: Build
+        id: build
         run: |
           status=0
           xcodebuild build-for-testing -project Cliffzy.xcodeproj -scheme Cliffzy \
@@ -236,11 +233,15 @@ jobs:
           TEST_RUNNER_CLIFFZY_STORE: "1"
         run: .github/scripts/test.sh purchases "${{ steps.sim.outputs.udid }}" CliffzyTests/PurchaseFlowTests
 
+      - name: Every path through the app
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: .github/scripts/test.sh flows "${{ steps.sim.outputs.udid }}" CliffzyUITests/FlowTests CliffzyUITests/LayoutTests
+
   # Signed build to TestFlight: on main and on demand, once the App Store Connect API key
   # is in the repository secrets (ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8) and the Team ID is
   # in project.yml (DEVELOPMENT_TEAM) or the APPLE_TEAM_ID repository variable.
   testflight:
-    needs: build
+    needs: [build, flows]
     if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.testflight)
     runs-on: ${{ vars.MAC_RUNNER || 'macos-26' }}
     timeout-minutes: 45

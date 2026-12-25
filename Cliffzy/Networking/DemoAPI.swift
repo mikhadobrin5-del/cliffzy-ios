@@ -92,7 +92,7 @@ actor DemoAPI: CliffzyAPI {
     }
 
     func home() async throws -> HomeFeed {
-        try failIfAsked("home", times: 2)
+        try failIfAsked("home", times: 4)
         let cards = Self.catalog.map(\.card)
         let cont = progress.compactMap { entry in
             Self.catalog.first { $0.card.id == entry.id }.map {
@@ -127,7 +127,7 @@ actor DemoAPI: CliffzyAPI {
         let series = try find(seriesID)
         guard (1...series.card.episodeCount).contains(episode) else { throw APIError.notFound }
         guard episode <= Self.freeEpisodes || isVIP else { throw APIError.vipRequired }
-        try failIfAsked("playback", key: "\(seriesID)-\(episode)", times: 3)
+        try failIfAsked("playback", key: "\(seriesID)-\(episode)", times: 5)
         let index = Self.catalog.firstIndex { $0.card.id == seriesID } ?? 0
         return PlaybackLink(url: try await Self.video(series: index, episode: episode), expiresAt: Date().addingTimeInterval(6 * 3600).timeIntervalSince1970)
     }
