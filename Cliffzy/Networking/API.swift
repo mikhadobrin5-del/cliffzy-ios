@@ -34,10 +34,10 @@ enum APIError: LocalizedError, Equatable {
     var errorDescription: String? {
         switch self {
         case .vipRequired: "This episode needs VIP."
-        case .notFound: "Not found."
-        case .unauthorized: "Couldn't sign in to Cliffzy."
-        case .server(let status, let code): "The server answered \(status)\(code.map { " (\($0))" } ?? "")."
-        case .invalidResponse: "The server sent something the app doesn't understand."
+        case .notFound: "This is no longer on Cliffzy."
+        case .unauthorized: "Couldn't sign in to Cliffzy. Try again in a minute."
+        case .server(let status, _): "Cliffzy's server has a problem (\(status)). Try again in a minute."
+        case .invalidResponse: "Cliffzy's server has a problem. Update the app or try again later."
         }
     }
 
@@ -49,6 +49,22 @@ enum APIError: LocalizedError, Equatable {
         case 401: self = .unauthorized
         default: self = .server(status: status, code: code)
         }
+    }
+}
+
+extension Error {
+    /// What to show the viewer: a plain sentence for a lost connection, the error's own text otherwise.
+    var viewerMessage: String {
+        let codes: [URLError.Code] = [.notConnectedToInternet, .networkConnectionLost, .dataNotAllowed, .internationalRoamingOff]
+        if let error = self as? URLError {
+            if codes.contains(error.code) { return "You're offline. Check the connection and try again." }
+            return "Couldn't reach Cliffzy. Check the connection and try again."
+        }
+        let error = self as NSError
+        if error.domain == NSURLErrorDomain || error.domain == "AVFoundationErrorDomain" {
+            return "The video stopped loading. Check the connection and try again."
+        }
+        return localizedDescription
     }
 }
 

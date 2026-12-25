@@ -151,7 +151,7 @@ struct ProfileView: View {
                 try await app.deleteAccount()
                 message = "Your account and its data were deleted."
             } catch {
-                message = error.localizedDescription
+                message = error.viewerMessage
             }
             working = false
         }

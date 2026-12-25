@@ -1,8 +1,11 @@
 import Foundation
 
 /// In-memory server for demo screens (`-CliffzyScreen`), SwiftUI previews and tests.
-/// Plays public HLS test streams and follows the real rules: the first episodes are free,
-/// the rest answer 402 until VIP is on. "Buying" VIP here is free.
+/// Follows the real rules: the first episodes are free, the rest answer 402 until VIP is on.
+/// "Buying" VIP here is free. Debug builds draw their own posters and clips (`DemoMedia`); a release
+/// build without a server URL plays public HLS test streams.
+///
+/// `-CliffzyDemoFail home` or `-CliffzyDemoFail playback` breaks the first requests, to check the retry screens.
 actor DemoAPI: CliffzyAPI {
     struct DemoSeries {
         let card: SeriesCard
@@ -31,12 +34,46 @@ actor DemoAPI: CliffzyAPI {
         return seeds.enumerated().map { index, seed in
             let id = "demo-\(index + 1)"
             return DemoSeries(
-                card: SeriesCard(id: id, title: seed.0, posterUrl: nil, episodeCount: seed.3, tags: seed.2),
+                card: SeriesCard(id: id, title: seed.0, posterUrl: DemoAPI.poster(index), episodeCount: seed.3, tags: seed.2),
                 synopsis: seed.1,
-                durations: (1...seed.3).map { 60 + ($0 * 7 + index * 13) % 60 }
+                durations: (1...seed.3).map { DemoAPI.duration(series: index, episode: $0) }
             )
         }
     }()
+
+    private static func poster(_ index: Int) -> URL? {
+        #if DEBUG
+        DemoMedia.poster(index)
+        #else
+        nil
+        #endif
+    }
+
+    private static func duration(series: Int, episode: Int) -> Int {
+        #if DEBUG
+        DemoMedia.clipSeconds
+        #else
+        60 + (episode * 7 + series * 13) % 60
+        #endif
+    }
+
+    private static func video(series: Int, episode: Int) async throws -> URL {
+        #if DEBUG
+        try await DemoMedia.clip(series, episode: episode)
+        #else
+        streams[(series + episode) % streams.count]
+        #endif
+    }
+
+    private let failing = UserDefaults.standard.string(forKey: "CliffzyDemoFail")
+    private var failures: [String: Int] = [:]
+
+    /// Breaks the first `times` requests of one kind when the launch argument asks for it.
+    private func failIfAsked(_ kind: String, key: String = "", times: Int) throws {
+        guard failing == kind, failures[key, default: 0] < times else { return }
+        failures[key, default: 0] += 1
+        throw URLError(.notConnectedToInternet)
+    }
 
     private var vipUntil: Date?
     private var saved: [String] = []
@@ -55,6 +92,7 @@ actor DemoAPI: CliffzyAPI {
     }
 
     func home() async throws -> HomeFeed {
+        try failIfAsked("home", times: 1)
         let cards = Self.catalog.map(\.card)
         let cont = progress.compactMap { entry in
             Self.catalog.first { $0.card.id == entry.id }.map {
@@ -89,8 +127,9 @@ actor DemoAPI: CliffzyAPI {
         let series = try find(seriesID)
         guard (1...series.card.episodeCount).contains(episode) else { throw APIError.notFound }
         guard episode <= Self.freeEpisodes || isVIP else { throw APIError.vipRequired }
+        try failIfAsked("playback", key: "\(seriesID)-\(episode)", times: 3)
         let index = Self.catalog.firstIndex { $0.card.id == seriesID } ?? 0
-        return PlaybackLink(url: Self.streams[(index + episode) % Self.streams.count], expiresAt: Date().addingTimeInterval(6 * 3600).timeIntervalSince1970)
+        return PlaybackLink(url: try await Self.video(series: index, episode: episode), expiresAt: Date().addingTimeInterval(6 * 3600).timeIntervalSince1970)
     }
 
     func reportProgress(seriesID: String, episode: Int, positionSec: Int) async throws {

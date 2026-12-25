@@ -6,8 +6,9 @@ struct FeedView: View {
     @Environment(AppModel.self) private var app
 
     @State private var currentID: String?
-    @State private var openSeries: SeriesSelection?
     @State private var episodesFor: Series?
+    /// Picked in the episode sheet; the player opens once the sheet is gone.
+    @State private var picked: (series: Series, episode: Int)?
     @AppStorage("settings.autoplay") private var autoplay = true
 
     var body: some View {
@@ -17,7 +18,9 @@ struct FeedView: View {
 
                 switch app.catalogState {
                 case .failed(let message):
-                    LoadErrorView(message: message) { Task { await app.reloadCatalog() } }
+                    LoadErrorView(message: message) { Task { await app.retry() } }
+                case .loaded where app.allSeries.isEmpty:
+                    LoadErrorView(message: "There are no series right now. Come back a little later.") { Task { await app.retry() } }
                 case .loaded:
                     feed(insets: proxy.safeAreaInsets)
                 default:
@@ -27,13 +30,10 @@ struct FeedView: View {
                 header
             }
         }
-        .fullScreenCover(item: $openSeries) { selection in
-            SeriesPlayerView(series: selection.series, startEpisode: selection.episode)
-        }
-        .sheet(item: $episodesFor) { series in
+        .sheet(item: $episodesFor, onDismiss: openPicked) { series in
             EpisodesSheet(series: series, current: nil) { number in
+                picked = (series, number)
                 episodesFor = nil
-                openSeries = SeriesSelection(series: series, episode: number)
             }
         }
     }
@@ -42,23 +42,23 @@ struct FeedView: View {
         ScrollView(.vertical) {
             LazyVStack(spacing: 0) {
                 ForEach(app.allSeries) { series in
-                    let resumeAt = app.resumeEpisode(for: series)
                     EpisodePlayerView(
-                        player: app.players.player(for: series.firstEpisode),
+                        pool: app.players,
+                        episode: series.firstEpisode,
                         isActive: isActive(series),
                         backdrop: series,
                         loops: !autoplay || series.episodeCount < 2,
                         onFinished: {
                             app.episodeFinished()
-                            openSeries = SeriesSelection(series: series, episode: 2)
+                            app.open(series, episode: 2)
                         }
                     ) { info, _ in
                         FeedOverlay(
                             series: series,
-                            resumeAt: resumeAt,
+                            watchTitle: app.watchTitle(for: series),
                             progress: info.progress,
                             bottomInset: insets.bottom,
-                            onWatch: { openSeries = SeriesSelection(series: series, episode: resumeAt) },
+                            onWatch: { app.open(series) },
                             onEpisodes: { episodesFor = series }
                         )
                     }
@@ -102,10 +102,15 @@ struct FeedView: View {
     private func isActive(_ series: Series) -> Bool {
         currentID == series.id
             && app.selectedTab == .forYou
-            && openSeries == nil
             && episodesFor == nil
             && !app.paywallPresented
             && app.presentedSeries == nil
+    }
+
+    private func openPicked() {
+        guard let picked else { return }
+        self.picked = nil
+        app.open(picked.series, episode: picked.episode)
     }
 
     /// The next two series, then episode 2 of this one, so both directions start without a wait.
@@ -125,7 +130,7 @@ struct FeedView: View {
 
 private struct FeedOverlay: View {
     let series: Series
-    let resumeAt: Int
+    let watchTitle: String
     let progress: Double
     let bottomInset: CGFloat
     let onWatch: () -> Void
@@ -155,9 +160,5 @@ private struct FeedOverlay: View {
             .padding(.bottom, bottomInset + 12)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-    }
-
-    private var watchTitle: String {
-        resumeAt > 1 ? "Continue episode \(resumeAt)" : "Watch all \(series.episodeCount) episodes"
     }
 }

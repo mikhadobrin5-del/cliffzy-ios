@@ -19,11 +19,7 @@ struct PosterArt: View {
         Color.clear
             .overlay(alignment: alignment) {
                 if let url = series.posterURL {
-                    AsyncImage(url: url) { image in
-                        image.resizable().scaledToFill()
-                    } placeholder: {
-                        gradient
-                    }
+                    RemoteImage(url: url) { gradient }
                 } else {
                     gradient
                 }
@@ -38,6 +34,33 @@ struct PosterArt: View {
             startPoint: .top,
             endPoint: .bottom
         )
+    }
+}
+
+/// AsyncImage that tries again: a poster cut off by a fast swipe or a lost connection would otherwise
+/// stay a gradient until the next launch.
+private struct RemoteImage<Placeholder: View>: View {
+    let url: URL
+    @ViewBuilder let placeholder: Placeholder
+
+    @State private var attempt = 0
+
+    var body: some View {
+        AsyncImage(url: url) { phase in
+            switch phase {
+            case .success(let image):
+                image.resizable().scaledToFill()
+            case .failure:
+                placeholder.task {
+                    guard attempt < 4 else { return }
+                    try? await Task.sleep(for: .seconds(1 + attempt * 3))
+                    if !Task.isCancelled { attempt += 1 }
+                }
+            default:
+                placeholder
+            }
+        }
+        .id(attempt)
     }
 }
 

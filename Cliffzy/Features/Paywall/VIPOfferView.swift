@@ -118,9 +118,13 @@ struct VIPOfferView: View {
     private func buy(_ plan: VIPPlan) {
         Task {
             do {
-                try await app.purchases.purchase(plan)
+                switch try await app.purchases.purchase(plan) {
+                case .active, .cancelled: break
+                case .pending: alert = "Your purchase is waiting for approval. VIP turns on as soon as it's approved."
+                case .confirming: alert = "Payment received. VIP turns on in a minute or two, no need to pay again."
+                }
             } catch {
-                alert = error.localizedDescription
+                alert = error.viewerMessage
             }
         }
     }

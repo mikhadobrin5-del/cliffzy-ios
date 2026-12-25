@@ -1,5 +1,7 @@
 import Foundation
 import Observation
+import StoreKit
+import UIKit
 
 enum AppTab: Hashable {
     case forYou, discover, myList, profile
@@ -18,7 +20,7 @@ final class AppModel {
     var selectedTab: AppTab = .forYou
     /// The VIP paywall opened from outside a series (Profile, the crown in the feed header).
     var paywallPresented = false
-    /// A series player opened from outside a tab (demo screens, deep links later).
+    /// The series player: every tab, a shared link and the demo screens open it here.
     var presentedSeries: SeriesSelection?
 
     /// The catalog, shared by every tab so they show the same series without refetching.
@@ -26,6 +28,10 @@ final class AppModel {
     private(set) var shelves: [Shelf] = []
     private(set) var genres: [String] = []
     private(set) var catalogState: LoadState = .idle
+    @ObservationIgnored private var catalogDate = Date.distantPast
+    @ObservationIgnored private var accountDate = Date.distantPast
+    /// A shared link that arrived before the catalog.
+    @ObservationIgnored private var pendingSeriesID: String?
     /// Episodes the server refused to play (402) since the detail loaded: shown locked.
     private(set) var refusedEpisodeIDs: Set<String> = []
 
@@ -63,7 +69,45 @@ final class AppModel {
     }
 
     func refreshAccount() async {
-        if let me = try? await api.me() { account.apply(me) }
+        guard let me = try? await api.me() else { return }
+        account.apply(me)
+        accountDate = Date()
+    }
+
+    /// Back from the background: catch up with what changed on the server meanwhile.
+    func becameActive() async {
+        if catalogState == .idle || catalogState == .loading { return }
+        if allSeries.isEmpty {
+            await retry()
+            return
+        }
+        if -accountDate.timeIntervalSinceNow > 5 * 60 { await refreshAccount() }
+        if -catalogDate.timeIntervalSinceNow > 30 * 60 { await reloadCatalog() }
+        if purchases.plans.isEmpty { await purchases.loadProducts() }
+    }
+
+    /// Before the app is suspended: the last position must reach the server.
+    func movedToBackground() {
+        var task = UIBackgroundTaskIdentifier.invalid
+        let end = {
+            guard task != .invalid else { return }
+            UIApplication.shared.endBackgroundTask(task)
+            task = .invalid
+        }
+        task = UIApplication.shared.beginBackgroundTask { end() }
+        Task {
+            await library.flush()
+            end()
+        }
+    }
+
+    /// "Try again" after the first load failed: everything `start()` could not get.
+    func retry() async {
+        await reloadCatalog()
+        guard !allSeries.isEmpty else { return }
+        await refreshAccount()
+        await library.refresh()
+        if purchases.plans.isEmpty { await purchases.loadProducts() }
     }
 
     func loadCatalogIfNeeded() async {
@@ -72,7 +116,8 @@ final class AppModel {
     }
 
     func reloadCatalog() async {
-        catalogState = .loading
+        // A refresh keeps the current catalog on screen.
+        if allSeries.isEmpty { catalogState = .loading }
         do {
             let feed = try await api.home()
             let previous = Dictionary(allSeries.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -95,9 +140,42 @@ final class AppModel {
             genres = feed.genres
             library.apply(continueWatching: feed.continueWatching)
             catalogState = .loaded
-            if let screen = DemoScreen.requested { await applyDemoScreen(screen) }
+            let firstLoad = catalogDate == .distantPast
+            catalogDate = Date()
+            if firstLoad, let screen = DemoScreen.requested { await applyDemoScreen(screen) }
+            if let id = pendingSeriesID { openSeries(id: id) }
         } catch {
-            catalogState = allSeries.isEmpty ? .failed(error.localizedDescription) : .loaded
+            catalogState = allSeries.isEmpty ? .failed(error.viewerMessage) : .loaded
+        }
+    }
+
+    // MARK: Opening a series
+
+    /// Opens the player where the viewer left the series, or at the given episode.
+    func open(_ series: Series, episode: Int? = nil) {
+        guard series.episodeCount > 0 else { return }
+        presentedSeries = SeriesSelection(series: series, episode: episode ?? resumeEpisode(for: series))
+    }
+
+    /// A shared link: https://cliffzy-api.onrender.com/s/<series> or cliffzy://s/<series>.
+    func open(_ url: URL) {
+        guard let id = AppConfig.seriesID(from: url) else { return }
+        openSeries(id: id)
+    }
+
+    private func openSeries(id: String) {
+        guard !allSeries.isEmpty else {
+            pendingSeriesID = id
+            return
+        }
+        pendingSeriesID = nil
+        guard let series = series(id: id), presentedSeries?.series.id != id else { return }
+        guard paywallPresented else { return open(series) }
+        // One sheet at a time: the paywall has to be gone before the player can open.
+        paywallPresented = false
+        Task {
+            try? await Task.sleep(for: .milliseconds(700))
+            open(series)
         }
     }
 
@@ -145,7 +223,15 @@ final class AppModel {
 
     /// Where to resume a series: the last watched episode, or 1.
     func resumeEpisode(for series: Series) -> Int {
-        library.lastEpisode[series.id] ?? 1
+        min(library.resumeEpisode(for: series.id), max(series.episodeCount, 1))
+    }
+
+    /// The feed's big button for a series.
+    func watchTitle(for series: Series) -> String {
+        if library.finishedSeriesIDs.contains(series.id) { return "Watch again" }
+        let episode = resumeEpisode(for: series)
+        if episode > 1 { return "Continue episode \(episode)" }
+        return series.episodeCount == 1 ? "Watch the episode" : "Watch all \(series.episodeCount) episodes"
     }
 
     // MARK: Rating
@@ -168,13 +254,15 @@ final class AppModel {
 
     // MARK: Account
 
-    /// "Restore purchases"; returns the message to show.
-    func restorePurchases() async -> String {
+    /// "Restore purchases"; returns the message to show, or nil when the viewer closed Apple's sign-in.
+    func restorePurchases() async -> String? {
         do {
             try await purchases.restore()
-            return account.isVIP ? "VIP is on again." : "No active VIP was found for this Apple Account."
+            return account.isVIP ? "VIP is on." : "No active VIP was found for this Apple Account."
+        } catch StoreKitError.userCancelled {
+            return nil
         } catch {
-            return error.localizedDescription
+            return error.viewerMessage
         }
     }
 

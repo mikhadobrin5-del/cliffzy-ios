@@ -5,7 +5,6 @@ import SwiftUI
 struct DiscoverView: View {
     @Environment(AppModel.self) private var app
 
-    @State private var selection: SeriesSelection?
     @State private var genre: String?
     @State private var searchText = ""
     @State private var searchPresented = false
@@ -15,7 +14,7 @@ struct DiscoverView: View {
         NavigationStack(path: $path) {
             Group {
                 if searchPresented || !searchText.isEmpty {
-                    SearchResultsView(query: $searchText, genres: genres, onOpen: open)
+                    SearchResultsView(query: $searchText, genres: genres, onOpen: { app.open($0) })
                 } else {
                     content
                 }
@@ -25,15 +24,12 @@ struct DiscoverView: View {
             .searchable(text: $searchText, isPresented: $searchPresented, prompt: "Search series or genres")
             .navigationDestination(for: Shelf.self) { shelf in
                 ScrollView {
-                    PosterGrid(series: shelf.series, onOpen: open).padding(.vertical, 8)
+                    PosterGrid(series: shelf.series, onOpen: { app.open($0) }).padding(.vertical, 8)
                 }
                 .background(Theme.Colors.bgBase)
                 .navigationTitle(shelf.title)
                 .navigationBarTitleDisplayMode(.inline)
             }
-        }
-        .fullScreenCover(item: $selection) { selection in
-            SeriesPlayerView(series: selection.series, startEpisode: selection.episode)
         }
     }
 
@@ -41,16 +37,16 @@ struct DiscoverView: View {
     private var content: some View {
         switch app.catalogState {
         case .failed(let message):
-            LoadErrorView(message: message) { Task { await app.reloadCatalog() } }
+            LoadErrorView(message: message) { Task { await app.retry() } }
         case .loaded:
             ScrollView {
                 VStack(alignment: .leading, spacing: Theme.Spacing.section) {
                     VStack(spacing: 16) {
                         GenreChips(genres: genres, selection: $genre)
-                        HeroCarousel(series: hero, onOpen: open)
+                        HeroCarousel(series: hero, onOpen: { app.open($0) })
                             .id(genre)
                     }
-                    ContinueWatchingRow(onOpen: open)
+                    ContinueWatchingRow(onOpen: { app.open($0) })
                     if !app.isSmallCatalog { shelves }
                 }
                 .padding(.vertical, 8)
@@ -90,7 +86,7 @@ struct DiscoverView: View {
                 ScrollView(.horizontal) {
                     LazyHStack(spacing: 12) {
                         ForEach(shelf.series) { series in
-                            Button { open(series) } label: { PosterTile(series: series).frame(width: 158) }
+                            Button { app.open(series) } label: { PosterTile(series: series).frame(width: 158) }
                                 .buttonStyle(.plain)
                         }
                     }
@@ -101,13 +97,8 @@ struct DiscoverView: View {
         }
         VStack(alignment: .leading, spacing: Theme.Spacing.inCard) {
             SectionHeader(title: "All series")
-            PosterGrid(series: app.allSeries, onOpen: open)
+            PosterGrid(series: app.allSeries, onOpen: { app.open($0) })
         }
-    }
-
-    private func open(_ series: Series) {
-        guard series.episodeCount > 0 else { return }
-        selection = SeriesSelection(series: series, episode: app.resumeEpisode(for: series))
     }
 }
 
@@ -157,7 +148,7 @@ private struct ContinueWatchingRow: View {
     let onOpen: (Series) -> Void
 
     var body: some View {
-        let recent = app.library.recentSeriesIDs.compactMap(app.series(id:))
+        let recent = app.library.continueSeriesIDs.compactMap(app.series(id:))
         if !recent.isEmpty {
             VStack(alignment: .leading, spacing: Theme.Spacing.inCard) {
                 SectionHeader(title: "Continue watching")

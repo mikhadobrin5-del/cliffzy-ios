@@ -3,14 +3,12 @@ import SwiftUI
 struct MyListView: View {
     @Environment(AppModel.self) private var app
 
-    @State private var selection: SeriesSelection?
-
     private var saved: [Series] {
         app.library.favoriteSeriesIDs.compactMap(app.series(id:))
     }
 
     private var history: [Series] {
-        app.library.recentSeriesIDs.compactMap(app.series(id:))
+        app.library.continueSeriesIDs.compactMap(app.series(id:))
     }
 
     var body: some View {
@@ -32,9 +30,6 @@ struct MyListView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Theme.Colors.bgBase)
             .navigationTitle("My List")
-        }
-        .fullScreenCover(item: $selection) { selection in
-            SeriesPlayerView(series: selection.series, startEpisode: selection.episode)
         }
     }
 
@@ -59,7 +54,7 @@ struct MyListView: View {
     private func continueRow(_ series: Series) -> some View {
         let episode = app.resumeEpisode(for: series)
         return Button {
-            open(series)
+            app.open(series)
         } label: {
             HStack(spacing: 14) {
                 PosterArt(series: series)
@@ -103,16 +98,13 @@ struct MyListView: View {
                     .foregroundStyle(Theme.Colors.textTertiary)
                     .padding(.horizontal, Theme.Spacing.margin)
             } else {
-                PosterGrid(series: saved, meta: progressText, onOpen: open)
+                PosterGrid(series: saved, meta: progressText, onOpen: { app.open($0) })
             }
         }
     }
 
     private func progressText(_ series: Series) -> String? {
-        app.library.lastEpisode[series.id].map { "Episode \($0) of \(series.episodeCount)" }
-    }
-
-    private func open(_ series: Series) {
-        selection = SeriesSelection(series: series, episode: app.resumeEpisode(for: series))
+        if app.library.finishedSeriesIDs.contains(series.id) { return "Watched" }
+        return app.library.lastEpisode[series.id].map { "Episode \($0) of \(series.episodeCount)" }
     }
 }

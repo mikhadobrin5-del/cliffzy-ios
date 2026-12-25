@@ -24,6 +24,7 @@ final class LiveServerTests: XCTestCase {
             let poster = try XCTUnwrap(UIImage(data: posterData), card.id)
 
             let link = try await api.playback(seriesID: card.id, episode: 1)
+            let file = try await describeFile(link.url, seconds: detail.episodes.first?.durationSec ?? 0)
             let player = AVPlayer(url: link.url)
             player.isMuted = true
             player.play()
@@ -45,7 +46,33 @@ final class LiveServerTests: XCTestCase {
                     refused = "episode \(locked.number) needs VIP"
                 }
             }
-            print("LIVE \(card.id): \(card.episodeCount) episodes, \(detail.freeEpisodes) free, poster \(Int(poster.size.width))x\(Int(poster.size.height)), first half second after \(String(format: "%.1f", wait)) s, \(refused)")
+            print("LIVE \(card.id): \(card.episodeCount) episodes, \(detail.freeEpisodes) free, poster \(Int(poster.size.width))x\(Int(poster.size.height)), first half second after \(String(format: "%.1f", wait)) s, \(refused), \(file)")
         }
+    }
+
+    /// What decides how fast a video starts: its index ("moov") should come before the picture data,
+    /// and the bitrate should fit a phone connection.
+    private func describeFile(_ url: URL, seconds: Int) async throws -> String {
+        var request = URLRequest(url: url)
+        request.setValue("bytes=0-65535", forHTTPHeaderField: "Range")
+        let asked = Date()
+        let (data, response) = try await URLSession.shared.data(for: request)
+        let answer = Int(-asked.timeIntervalSinceNow * 1000)
+        let range = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Range") ?? ""
+        let bytes = range.split(separator: "/").last.flatMap { Double($0) } ?? 0
+
+        var atoms: [String] = []
+        var offset = 0
+        while offset + 16 <= data.count {
+            let head = [UInt8](data[offset..<(offset + 16)])
+            var size = head[0..<4].reduce(0) { $0 << 8 | Int($1) }
+            if size == 1 { size = head[8..<16].reduce(0) { $0 << 8 | Int($1) } }
+            atoms.append(String(decoding: head[4..<8], as: UTF8.self))
+            guard size >= 8 else { break }
+            offset += size
+        }
+        let index = atoms.contains("moov") ? "index first" : "INDEX AT THE END (\(atoms.joined(separator: " ")))"
+        let rate = seconds > 0 ? String(format: "%.1f Mbit/s", bytes * 8 / Double(seconds) / 1_000_000) : "?"
+        return "\(String(format: "%.0f", bytes / 1_000_000)) MB, \(rate), \(index), first 64 KB in \(answer) ms"
     }
 }

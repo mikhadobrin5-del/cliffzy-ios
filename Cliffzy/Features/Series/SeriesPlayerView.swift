@@ -6,6 +6,7 @@ struct SeriesPlayerView: View {
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
 
     let series: Series
     let startEpisode: Int
@@ -17,6 +18,8 @@ struct SeriesPlayerView: View {
     @State private var loadError: String?
     /// Episode number on screen; `episodeCount + 1` is the "Up next" page.
     @State private var currentNumber: Int?
+    /// The pager appears once it knows where to start, so it never flashes episode 1.
+    @State private var ready = false
     @State private var showEpisodes = false
     @AppStorage("settings.autoplay") private var autoplay = true
     @AppStorage("player.speed") private var speed = 1.0
@@ -28,7 +31,7 @@ struct SeriesPlayerView: View {
         GeometryReader { proxy in
             ZStack(alignment: .top) {
                 Color.black.ignoresSafeArea()
-                if shown.hasEpisodes {
+                if ready {
                     pager(insets: proxy.safeAreaInsets)
                 } else if let loadError {
                     LoadErrorView(message: loadError) {
@@ -51,6 +54,16 @@ struct SeriesPlayerView: View {
         .onChange(of: speed) { app.players.rate = Float(speed) }
         .onChange(of: currentNumber) { oldValue, _ in episodeDidChange(from: oldValue) }
         .onChange(of: app.account.isVIP) { episodeDidChange(from: nil) }
+        .onChange(of: scenePhase) {
+            if scenePhase == .background { saveProgress(of: currentNumber) }
+        }
+        .task(id: currentNumber) {
+            // The app can be closed at any moment, so the position is not left for the end.
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(15))
+                if !Task.isCancelled { saveProgress(of: currentNumber) }
+            }
+        }
         .onDisappear {
             saveProgress(of: currentNumber)
             app.players.rate = 1
@@ -72,12 +85,24 @@ struct SeriesPlayerView: View {
         do {
             let detailed = try await app.detailedSeries(requested, refresh: !requested.hasEpisodes)
             guard requested.id == (following ?? series).id else { return }
-            loaded = detailed
             if currentNumber == nil {
-                currentNumber = min(max(number, 1), max(detailed.episodeCount, 1))
+                let first = min(max(number, 1), max(detailed.episodeCount, 1))
+                resume(detailed, at: first)
+                currentNumber = first
             }
+            loaded = detailed
+            ready = true
         } catch {
-            if !shown.hasEpisodes { loadError = error.localizedDescription }
+            if !ready { loadError = error.viewerMessage }
+        }
+    }
+
+    /// Goes on from the second where the viewer left this episode, unless that was its end.
+    private func resume(_ series: Series, at number: Int) {
+        guard let episode = series.episode(number: number) else { return }
+        let position = Double(app.library.resumePosition(for: series.id, episode: number))
+        if position > 3, position < episode.duration - 5 {
+            app.players.setStart(position, for: episode)
         }
     }
 
@@ -92,7 +117,7 @@ struct SeriesPlayerView: View {
                         .id(episode.number)
                 }
                 if let upNext {
-                    UpNextView(series: upNext, resumeAt: app.resumeEpisode(for: upNext), insets: insets) {
+                    UpNextView(series: upNext, buttonTitle: upNextTitle(upNext), insets: insets) {
                         open(upNext)
                     }
                     .containerRelativeFrame([.horizontal, .vertical])
@@ -112,7 +137,8 @@ struct SeriesPlayerView: View {
     private func page(for episode: Episode, insets: EdgeInsets) -> some View {
         if app.access(for: episode).isPlayable {
             EpisodePlayerView(
-                player: app.players.player(for: episode),
+                pool: app.players,
+                episode: episode,
                 isActive: currentNumber == episode.number && !showEpisodes,
                 backdrop: shown,
                 onFinished: {
@@ -209,8 +235,14 @@ struct SeriesPlayerView: View {
             return
         }
         app.players.pauseAll(except: episode.id)
-        guard app.access(for: episode).isPlayable else { return }
-        app.library.recordWatched(seriesID: shown.id, episodeNumber: number)
+        guard app.access(for: episode).isPlayable else {
+            // The first locked episode is where the viewer got to; swiping past more of them is not progress.
+            if let before = shown.episode(number: number - 1), app.access(for: before).isPlayable {
+                app.library.recordWatched(seriesID: shown.id, episodeNumber: number)
+            }
+            return
+        }
+        app.library.recordWatched(seriesID: shown.id, episodeNumber: number, positionSec: seconds(of: episode))
         let upcoming = shown.episodes
             .filter { $0.number > number && app.access(for: $0).isPlayable }
             .prefix(2)
@@ -220,9 +252,24 @@ struct SeriesPlayerView: View {
     /// Where the viewer stopped in an episode, for Continue watching.
     private func saveProgress(of number: Int?) {
         guard let number, let episode = shown.episode(number: number), app.access(for: episode).isPlayable else { return }
+        let position = seconds(of: episode)
+        guard position > 0 else { return }
+        app.library.recordWatched(seriesID: shown.id, episodeNumber: number, positionSec: position)
+        let duration = app.players.duration(of: episode) ?? episode.duration
+        if number == shown.episodeCount, duration > 0, Double(position) >= duration - 5 {
+            app.library.markFinished(shown.id)
+        }
+    }
+
+    private func seconds(of episode: Episode) -> Int {
         let position = app.players.position(of: episode)
-        guard position.isFinite, position > 0 else { return }
-        app.library.recordWatched(seriesID: shown.id, episodeNumber: number, positionSec: Int(position))
+        return position.isFinite ? max(Int(position), 0) : 0
+    }
+
+    private func upNextTitle(_ next: Series) -> String {
+        if app.library.finishedSeriesIDs.contains(next.id) { return "Watch again" }
+        let episode = app.resumeEpisode(for: next)
+        return episode > 1 ? "Continue episode \(episode)" : "Watch episode 1"
     }
 
     private func move(to number: Int) {
@@ -239,6 +286,7 @@ struct SeriesPlayerView: View {
         let start = app.resumeEpisode(for: next)
         following = next
         loaded = nil
+        ready = false
         currentNumber = nil
         Task { await load(startAt: start) }
     }
@@ -363,7 +411,7 @@ private struct LockedEpisodeView: View {
 /// After the last episode: the next series, one tap from its first episode.
 private struct UpNextView: View {
     let series: Series
-    let resumeAt: Int
+    let buttonTitle: String
     let insets: EdgeInsets
     let onWatch: () -> Void
 
@@ -382,7 +430,7 @@ private struct UpNextView: View {
                         .foregroundStyle(.white)
                         .minimumScaleFactor(0.6)
                         .accessibilityAddTraits(.isHeader)
-                    Button(resumeAt > 1 ? "Continue episode \(resumeAt)" : "Watch episode 1", action: onWatch)
+                    Button(buttonTitle, action: onWatch)
                         .buttonStyle(.cliffzy())
                 }
                 .padding(.horizontal, Theme.Spacing.margin)

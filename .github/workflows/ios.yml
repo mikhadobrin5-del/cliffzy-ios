@@ -24,7 +24,7 @@ jobs:
   # is short of Apple silicon machines.
   build:
     runs-on: ${{ vars.MAC_RUNNER || 'macos-26' }}
-    timeout-minutes: 45
+    timeout-minutes: 80
     steps:
       - uses: actions/checkout@v4
 
@@ -53,46 +53,71 @@ jobs:
           ')
           echo "udid=$UDID" >> "$GITHUB_OUTPUT"
 
-      - name: Build and test
+      # The smallest iPhone, which is also close to how App Review sees an iPhone app on an iPad.
+      - name: Create a small iPhone
+        id: small
+        continue-on-error: true
+        run: |
+          RUNTIME=$(xcrun simctl list runtimes -j | python3 -c 'import json,sys; print([r["identifier"] for r in json.load(sys.stdin)["runtimes"] if r["isAvailable"] and "iOS" in r["identifier"]][-1])')
+          UDID=$(xcrun simctl create "Small iPhone" com.apple.CoreSimulator.SimDeviceType.iPhone-SE-3rd-generation "$RUNTIME")
+          echo "udid=$UDID" >> "$GITHUB_OUTPUT"
+
+      - name: Build
+        id: build
         run: |
           status=0
-          xcodebuild test \
+          xcodebuild build-for-testing \
             -project Cliffzy.xcodeproj \
             -scheme Cliffzy \
             -destination "id=${{ steps.sim.outputs.udid }}" \
             -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO \
             > xcodebuild.log 2>&1 || status=$?
-          grep -E "error:|Test Case .* failed|Executed|\*\* .* \*\*" xcodebuild.log | tail -150 || true
+          grep -E "error:|\*\* .* \*\*" xcodebuild.log | sort -u | tail -80 || true
           exit $status
+
+      # TestFlight gets the Release configuration, which leaves out the demo media.
+      - name: Release configuration compiles
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          status=0
+          xcodebuild build -project Cliffzy.xcodeproj -scheme Cliffzy -configuration Release \
+            -destination "id=${{ steps.sim.outputs.udid }}" -derivedDataPath build-release \
+            CODE_SIGNING_ALLOWED=NO > release.log 2>&1 || status=$?
+          grep -E "error:|\*\* .* \*\*" release.log | sort -u | tail -40 || true
+          rm -rf build-release
+          exit $status
+
+      - name: Unit tests
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: .github/scripts/test.sh unit "${{ steps.sim.outputs.udid }}" CliffzyTests
+
+      - name: Every path through the app
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: .github/scripts/test.sh flows "${{ steps.sim.outputs.udid }}" CliffzyUITests/FlowTests CliffzyUITests/LayoutTests
+
+      - name: Layout on the smallest iPhone
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.small.outputs.udid != '' }}
+        run: .github/scripts/test.sh small "${{ steps.small.outputs.udid }}" CliffzyUITests/LayoutTests
 
       # Does not block the build: the server can be down while the code is fine.
       - name: Real server check
-        if: success()
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         continue-on-error: true
         env:
           TEST_RUNNER_CLIFFZY_LIVE: "1"
         run: |
-          status=0
-          xcodebuild test-without-building \
-            -project Cliffzy.xcodeproj \
-            -scheme Cliffzy \
-            -destination "id=${{ steps.sim.outputs.udid }}" \
-            -derivedDataPath build \
-            -only-testing:CliffzyTests/LiveServerTests \
-            > live.log 2>&1 || status=$?
-          grep -E "^LIVE|error:|Executed" live.log || true
-          [ $status -eq 0 ] || echo "::warning::The app could not play the catalog from the real server"
-          exit $status
+          .github/scripts/test.sh live "${{ steps.sim.outputs.udid }}" CliffzyTests/LiveServerTests CliffzyUITests/LiveFlowTests \
+            || { echo "::warning::The app could not play the catalog from the real server"; exit 1; }
 
       - name: Package simulator app
-        if: success()
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
           cd build/Build/Products/Debug-iphonesimulator
           ditto -c -k --keepParent Cliffzy.app "$GITHUB_WORKSPACE/Cliffzy-Simulator.zip"
 
       - name: Screenshots of every screen
-        if: success()
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
           UDID=${{ steps.sim.outputs.udid }}
           xcrun simctl boot "$UDID" || true
@@ -106,6 +131,19 @@ jobs:
             sleep 9
             xcrun simctl io "$UDID" screenshot "screenshots/$screen.png"
           done
+          SMALL=${{ steps.small.outputs.udid }}
+          if [ -n "$SMALL" ]; then
+            xcrun simctl boot "$SMALL" || true
+            xcrun simctl bootstatus "$SMALL" -b
+            xcrun simctl install "$SMALL" build/Build/Products/Debug-iphonesimulator/Cliffzy.app
+            for screen in feed series locked paywall discover profile; do
+              xcrun simctl terminate "$SMALL" com.cliffzy.app || true
+              xcrun simctl launch "$SMALL" com.cliffzy.app -CliffzyScreen "$screen"
+              sleep 9
+              xcrun simctl io "$SMALL" screenshot "screenshots/small-$screen.png"
+            done
+            xcrun simctl shutdown "$SMALL" || true
+          fi
           # The same screens with the live catalog from cliffzy-api. Key art of the real series stays
           # in a short-lived artifact and is not pushed to the ci-screenshots branch.
           mkdir -p live
@@ -117,20 +155,20 @@ jobs:
           done
 
       - uses: actions/upload-artifact@v4
-        if: success()
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         with:
           name: Cliffzy-Screenshots
           path: screenshots
 
       - uses: actions/upload-artifact@v4
-        if: success()
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         with:
           name: Cliffzy-Screenshots-Live
           path: live
           retention-days: 7
 
       - name: Publish screenshots to the ci-screenshots branch
-        if: success()
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         continue-on-error: true
         env:
           TOKEN: ${{ github.token }}
@@ -142,7 +180,7 @@ jobs:
           git push -qf "https://x-access-token:${TOKEN}@github.com/${{ github.repository }}" ci-screenshots
 
       - uses: actions/upload-artifact@v4
-        if: success()
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         with:
           name: Cliffzy-Simulator
           path: Cliffzy-Simulator.zip
@@ -151,7 +189,7 @@ jobs:
         if: failure()
         with:
           name: xcodebuild-log
-          path: xcodebuild.log
+          path: "*.log"
 
   # Signed build to TestFlight: on main and on demand, once the App Store Connect API key
   # is in the repository secrets (ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8) and the Team ID is
