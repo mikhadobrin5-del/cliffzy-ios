@@ -42,6 +42,21 @@ final class AppBehaviorTests: XCTestCase {
         XCTAssertEqual(sent, [1, 2])
     }
 
+    /// The page can come back to the last episode for a moment while it scrolls on to "Up next".
+    func testFinishedSeriesStaysFinishedUntilItStartsOver() {
+        let library = LibraryStore(api: SlowProgressServer(), defaults: defaults())
+        library.recordWatched(seriesID: "a", episodeNumber: 5, positionSec: 0)
+        library.markFinished("a")
+        library.recordWatched(seriesID: "a", episodeNumber: 5, positionSec: 80)
+        library.recordWatched(seriesID: "a", episodeNumber: 5, positionSec: 0)
+        XCTAssertTrue(library.finishedSeriesIDs.contains("a"))
+        XCTAssertEqual(library.resumeEpisode(for: "a"), 1)
+
+        library.recordWatched(seriesID: "a", episodeNumber: 1)
+        XCTAssertFalse(library.finishedSeriesIDs.contains("a"))
+        XCTAssertEqual(library.continueSeriesIDs, ["a"])
+    }
+
     func testResumesFromTheSameSecondUntilFinished() async {
         let server = SlowProgressServer()
         let card = SeriesCard(id: "a", title: "A", posterUrl: nil, episodeCount: 5, tags: [])

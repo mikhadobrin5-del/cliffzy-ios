@@ -143,6 +143,7 @@ struct SeriesPlayerView: View {
                 backdrop: shown,
                 onFinished: {
                     app.episodeFinished()
+                    if episode.number == shown.episodeCount { app.library.markFinished(shown.id) }
                     if autoplay { move(to: episode.number + 1) }
                 }
             ) { info, seek in

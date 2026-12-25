@@ -115,7 +115,8 @@ final class LibraryStore {
 
     /// Where the viewer is: shown at once, saved on the server for Continue watching.
     func recordWatched(seriesID: String, episodeNumber: Int, positionSec: Int = 0) {
-        if finishedSeriesIDs.contains(seriesID) { setFinished(seriesID, false) }
+        // Starting over makes a finished series unfinished; going back to its last episode does not.
+        if finishedSeriesIDs.contains(seriesID), lastEpisode[seriesID] != episodeNumber { setFinished(seriesID, false) }
         if lastEpisode[seriesID] != episodeNumber { lastEpisode[seriesID] = episodeNumber }
         if recentSeriesIDs.first != seriesID {
             recentSeriesIDs.removeAll { $0 == seriesID }
