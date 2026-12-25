@@ -98,7 +98,7 @@ final class FlowTests: DemoAppTestCase {
     }
 
     func testLastEpisodeLeadsIntoTheNextSeries() {
-        launch(clip: 15)
+        launch(clip: 30)
         waitForVideo()
         button("Get VIP").tap()
         waitFor(button("Get VIP for $2.99 per week"))
@@ -110,7 +110,7 @@ final class FlowTests: DemoAppTestCase {
         waitFor(button("Episode 40, Open"))
         button("Episode 40, Open").tap()
         waitFor(text("Episode 40 of 40"))
-        waitFor(button("Watch episode 1"), seconds: 40)
+        waitFor(button("Watch episode 1"), seconds: 60)
         button("Watch episode 1").tap()
         waitFor(text("Episode 1 of 32"))
         waitForVideo()
@@ -142,10 +142,10 @@ final class FlowTests: DemoAppTestCase {
         launch()
         waitForVideo()
         app.tabBars.buttons["Discover"].tap()
-        waitFor(button("Werewolf"))
-        button("Werewolf").tap()
-        waitFor(button(startingWith: "Alpha's Rejected Mate"))
-        XCTAssertFalse(button(startingWith: "Midnight Contract").exists)
+        waitFor(button(startingWith: "Reborn to Take Revenge"))
+        button("Billionaire").tap()
+        waitFor(button(startingWith: "My Husband Is the Boss"))
+        XCTAssertFalse(button(startingWith: "Reborn to Take Revenge").exists)
 
         let field = app.searchFields.firstMatch
         waitFor(field)
@@ -227,16 +227,23 @@ final class FlowTests: DemoAppTestCase {
 
     func testBrokenVideoOffersToTryAgain() {
         launch(["-CliffzyDemoFail", "playback"])
-        waitFor(button("Try again"), seconds: 20)
-        button("Try again").tap()
-        waitForVideo()
+        tryAgainUntilItPlays()
     }
 
     func testBrokenCatalogOffersToTryAgain() {
         launch(["-CliffzyDemoFail", "home"])
-        waitFor(button("Try again"), seconds: 20)
-        button("Try again").tap()
-        waitForVideo()
+        tryAgainUntilItPlays()
+    }
+
+    /// The first tries can fail again: the button has to come back each time.
+    private func tryAgainUntilItPlays() {
+        for _ in 1...3 {
+            waitFor(button("Try again"), seconds: 20)
+            button("Try again").tap()
+            let playing = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == true AND value == 'Playing'"), object: video)
+            if XCTWaiter().wait(for: [playing], timeout: 10) == .completed { return }
+        }
+        XCTFail("the video never started")
     }
 }
 

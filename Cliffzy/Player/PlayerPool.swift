@@ -36,6 +36,7 @@ final class PlayerPool {
     private var order: [String] = []
     /// Where to start an episode that has not been loaded yet.
     private var startPositions: [String: Double] = [:]
+    private var preloading: Task<Void, Never>?
     private let capacity: Int
 
     /// Gets the signed link for an episode (`GET /v1/series/{id}/episodes/{n}/playback`).
@@ -81,6 +82,32 @@ final class PlayerPool {
     func preload(_ episodes: [Episode]) {
         for episode in episodes.prefix(capacity - 1) {
             _ = player(for: episode)
+        }
+    }
+
+    /// The same, once `current` has started: on a slow network upcoming videos must not take its bandwidth.
+    func preload(_ episodes: [Episode], after current: Episode) {
+        preloading?.cancel()
+        preloading = Task { [weak self] in
+            await self?.waitForStart(of: current)
+            guard !Task.isCancelled else { return }
+            self?.preload(episodes)
+        }
+    }
+
+    /// Returns when the episode plays, is paused or has failed, or after 10 seconds.
+    func waitForStart(of episode: Episode) async {
+        let deadline = Date().addingTimeInterval(10)
+        while isStarting(episode), Date() < deadline, !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(200))
+        }
+    }
+
+    private func isStarting(_ episode: Episode) -> Bool {
+        switch state(of: episode) {
+        case .playing, .failed: false
+        case .loading: true
+        case .paused: duration(of: episode) == nil
         }
     }
 
@@ -161,6 +188,7 @@ final class PlayerPool {
     }
 
     func removeAll() {
+        preloading?.cancel()
         for entry in entries.values {
             entry.task?.cancel()
             entry.player.pause()

@@ -116,6 +116,8 @@ struct FeedView: View {
     /// The next two series, then episode 2 of this one, so both directions start without a wait.
     private func prepareNeighbours() async {
         guard let currentID, let index = app.allSeries.firstIndex(where: { $0.id == currentID }) else { return }
+        await app.players.waitForStart(of: app.allSeries[index].firstEpisode)
+        guard !Task.isCancelled else { return }
         app.players.preload(app.allSeries.dropFirst(index + 1).prefix(2).map(\.firstEpisode))
         // Only for a viewer who stays on the page, not one swiping past.
         try? await Task.sleep(for: .seconds(2))

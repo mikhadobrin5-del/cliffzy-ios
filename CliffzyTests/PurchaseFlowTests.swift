@@ -63,7 +63,10 @@ final class PurchaseFlowTests: XCTestCase {
         let store = PurchaseService(api: server, account: account, previewStore: false)
         store.retryDelays = [.milliseconds(300), .milliseconds(300), .milliseconds(300)]
         await store.loadProducts()
-        try XCTSkipIf(store.plans.isEmpty, "This simulator has no StoreKit testing: \(store.storeError ?? "no products")")
+        if store.plans.isEmpty {
+            print("LIVE StoreKit testing gives no products here: \(store.storeError ?? "no error")")
+            throw XCTSkip("This simulator has no StoreKit testing")
+        }
         return (store, account)
     }
 

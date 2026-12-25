@@ -92,7 +92,7 @@ actor DemoAPI: CliffzyAPI {
     }
 
     func home() async throws -> HomeFeed {
-        try failIfAsked("home", times: 1)
+        try failIfAsked("home", times: 2)
         let cards = Self.catalog.map(\.card)
         let cont = progress.compactMap { entry in
             Self.catalog.first { $0.card.id == entry.id }.map {

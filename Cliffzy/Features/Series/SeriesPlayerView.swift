@@ -246,7 +246,7 @@ struct SeriesPlayerView: View {
         let upcoming = shown.episodes
             .filter { $0.number > number && app.access(for: $0).isPlayable }
             .prefix(2)
-        app.players.preload(Array(upcoming))
+        app.players.preload(Array(upcoming), after: episode)
     }
 
     /// Where the viewer stopped in an episode, for Continue watching.

@@ -8,8 +8,10 @@ struct PaywallSheet: View {
 
     var body: some View {
         ViewThatFits(in: .vertical) {
-            content
-            ScrollView { content }
+            content(posters: 200, title: 54)
+            // iPhone SE: everything down to the legal links still fits on one page.
+            content(posters: 90, title: 42)
+            ScrollView { content(posters: 90, title: 42) }
                 .scrollIndicators(.hidden)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
@@ -29,11 +31,11 @@ struct PaywallSheet: View {
         .presentationBackground(Theme.Colors.bgBase)
     }
 
-    private var content: some View {
+    private func content(posters: CGFloat, title: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: 16) {
-            Spacer(minLength: 200)
+            Spacer(minLength: posters)
             Text("Every episode, unlocked")
-                .posterLettering(54, relativeTo: .largeTitle)
+                .posterLettering(title, relativeTo: .largeTitle)
                 .foregroundStyle(.white)
                 .minimumScaleFactor(0.6)
                 .accessibilityAddTraits(.isHeader)
