@@ -23,7 +23,6 @@ jobs:
   # MAC_RUNNER (repository variable) picks another image, for example macos-26-intel, when GitHub
   # is short of Apple silicon machines.
   build:
-    if: false
     runs-on: ${{ vars.MAC_RUNNER || 'macos-26' }}
     timeout-minutes: 80
     steps:
@@ -230,21 +229,13 @@ jobs:
           exit $status
 
       - name: Purchases in the simulated App Store
-        if: false
         env:
           TEST_RUNNER_CLIFFZY_STORE: "1"
         run: .github/scripts/test.sh purchases "${{ steps.sim.outputs.udid }}" CliffzyTests/PurchaseFlowTests
 
       - name: Every path through the app
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: |
-          touch /tmp/cliffzy-trace.txt; chmod 666 /tmp/cliffzy-trace.txt
-          status=0
-          .github/scripts/test.sh flows "${{ steps.sim.outputs.udid }}" CliffzyTests/AppBehaviorTests CliffzyUITests/DiagnoseTests || status=$?
-          echo "--- Player trace"; cat /tmp/cliffzy-trace.txt
-          echo "--- Steps"
-          grep -E "^ *t = .*(Start Test|Tap|Scroll|Synthesize|hit point)" test-flows.log | cut -c1-180 | tail -300
-          exit $status
+        run: .github/scripts/test.sh flows "${{ steps.sim.outputs.udid }}" CliffzyUITests/FlowTests CliffzyUITests/LayoutTests
 
   # Signed build to TestFlight: on main and on demand, once the App Store Connect API key
   # is in the repository secrets (ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8) and the Team ID is
