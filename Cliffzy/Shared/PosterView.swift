@@ -1,10 +1,10 @@
 import SwiftUI
 
-/// Poster image, or a branded gradient with the title while real key art is missing.
-struct PosterView: View {
+/// The series' key art filling whatever frame it is given, or a dark gradient while it loads.
+/// Built on `Color.clear` so a wide or tall image never pushes the layout around it.
+struct PosterArt: View {
     let series: Series
-    var showsTitle = true
-    var showsBadge = true
+    var alignment: Alignment = .center
 
     private static let palettes: [[Color]] = [
         [Color(hex: 0x7A1636), Color(hex: 0x1A0712)],
@@ -17,100 +17,101 @@ struct PosterView: View {
 
     var body: some View {
         Color.clear
-            .aspectRatio(0.7, contentMode: .fit)
-            .background { artwork }
-            .overlay(alignment: .bottomLeading) {
-                if showsTitle && series.posterURL == nil {
-                    Text(series.title)
-                        .font(.system(.subheadline, design: .rounded).weight(.heavy))
-                        .foregroundStyle(.white)
-                        .lineLimit(3)
-                        .multilineTextAlignment(.leading)
-                        .shadow(color: .black.opacity(0.4), radius: 3)
-                        .padding(10)
+            .overlay(alignment: alignment) {
+                if let url = series.posterURL {
+                    RemoteImage(url: url) { gradient }
+                } else {
+                    gradient
                 }
             }
-            .overlay(alignment: .topLeading) {
-                if showsBadge, let badge = series.badge {
-                    Text(badge.uppercased())
-                        .font(.caption2.weight(.heavy))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 3)
-                        .background(Theme.Colors.accent, in: RoundedRectangle(cornerRadius: 4))
-                        .accessibilityLabel(badge)
-                        .padding(6)
-                }
-            }
-            .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.poster))
-    }
-
-    @ViewBuilder
-    private var artwork: some View {
-        if let url = series.posterURL {
-            AsyncImage(url: url) { image in
-                image.resizable().scaledToFill()
-            } placeholder: {
-                gradient
-            }
-        } else {
-            gradient
-        }
-    }
-
-    static func colors(for series: Series) -> [Color] {
-        palettes[abs(series.paletteIndex) % palettes.count]
+            .clipped()
+            .accessibilityHidden(true)
     }
 
     private var gradient: some View {
-        ZStack {
-            LinearGradient(colors: Self.colors(for: series), startPoint: .top, endPoint: .bottom)
-            Image(systemName: "play.fill")
-                .font(.system(size: 64, weight: .black))
-                .foregroundStyle(.white.opacity(0.08))
-                .rotationEffect(.degrees(-12))
-                .offset(x: 30, y: -20)
-            LinearGradient(colors: [.clear, .black.opacity(0.55)], startPoint: .center, endPoint: .bottom)
-        }
+        LinearGradient(
+            colors: Self.palettes[abs(series.paletteIndex) % Self.palettes.count],
+            startPoint: .top,
+            endPoint: .bottom
+        )
     }
 }
 
-/// Full-bleed backdrop for locked episodes and the feed while video loads.
-struct PosterBackdrop: View {
-    let series: Series
+/// AsyncImage that tries again: a poster cut off by a fast swipe or a lost connection would otherwise
+/// stay a gradient until the next launch.
+private struct RemoteImage<Placeholder: View>: View {
+    let url: URL
+    @ViewBuilder let placeholder: Placeholder
+
+    @State private var attempt = 0
 
     var body: some View {
-        ZStack {
-            LinearGradient(
-                colors: PosterView.colors(for: series),
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
-            Color.black.opacity(0.45)
+        AsyncImage(url: url) { phase in
+            switch phase {
+            case .success(let image):
+                image.resizable().scaledToFill()
+            case .failure:
+                placeholder.task {
+                    guard attempt < 4 else { return }
+                    try? await Task.sleep(for: .seconds(1 + attempt * 3))
+                    if !Task.isCancelled { attempt += 1 }
+                }
+            default:
+                placeholder
+            }
         }
+        .id(attempt)
     }
 }
 
-/// Poster + two-line title + meta, as used on shelves and grids.
-struct PosterCard: View {
+/// Poster with its title set over the art, used on every shelf and grid.
+struct PosterTile: View {
     let series: Series
     var meta: String?
-    var width: CGFloat? = 112
+    var titleSize: CGFloat = 20
+    var aspectRatio: CGFloat = 0.69
+    var radius: CGFloat = Theme.Radius.poster
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            PosterView(series: series, showsTitle: false)
-            Text(series.title)
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(.white)
-                .lineLimit(2, reservesSpace: true)
+        PosterArt(series: series)
+            .aspectRatio(aspectRatio, contentMode: .fit)
+            .overlay { Theme.Gradients.poster }
+            .overlay(alignment: .bottomLeading) {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(series.title)
+                        .posterLettering(titleSize, relativeTo: .title3)
+                        .foregroundStyle(.white)
+                        .lineLimit(4)
+                        .minimumScaleFactor(0.7)
+                    Text(meta ?? "\(series.episodeCount) episodes")
+                        .font(.caption)
+                        .foregroundStyle(Theme.Colors.textSecondary)
+                        .lineLimit(1)
+                }
                 .multilineTextAlignment(.leading)
-            Text(meta ?? "\(series.episodeCount) episodes")
-                .font(.caption)
-                .foregroundStyle(Theme.Colors.textTertiary)
-                .lineLimit(1)
+                .padding(titleSize > 24 ? 18 : 12)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: radius))
+            .contentShape(RoundedRectangle(cornerRadius: radius))
+            .accessibilityElement(children: .combine)
+    }
+}
+
+/// Two-column grid of posters.
+struct PosterGrid: View {
+    let series: [Series]
+    var meta: (Series) -> String? = { _ in nil }
+    let onOpen: (Series) -> Void
+
+    private let columns = Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .top), count: 2)
+
+    var body: some View {
+        LazyVGrid(columns: columns, spacing: 12) {
+            ForEach(series) { item in
+                Button { onOpen(item) } label: { PosterTile(series: item, meta: meta(item)) }
+                    .buttonStyle(.plain)
+            }
         }
-        .frame(width: width)
-        .accessibilityElement(children: .combine)
+        .padding(.horizontal, Theme.Spacing.margin)
     }
 }

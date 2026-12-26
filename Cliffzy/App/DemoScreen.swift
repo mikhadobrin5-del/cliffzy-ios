@@ -1,8 +1,9 @@
 import Foundation
 
-/// Opens a given screen with sample progress, for screenshots and quick manual checks.
+/// Opens a given screen with sample progress on the demo server, for screenshots and quick checks.
 /// Launch with `-CliffzyScreen <name>` (Xcode scheme argument or `simctl launch`).
 /// Names: feed, series, locked, episodes, paywall, discover, mylist, profile.
+/// Add `-CliffzyServer live` to open the screen with the real catalog instead of the demo server.
 enum DemoScreen: String, CaseIterable {
     case feed, series, locked, episodes, paywall, discover, mylist, profile
 
@@ -12,18 +13,18 @@ enum DemoScreen: String, CaseIterable {
 }
 
 extension AppModel {
-    /// Seeds sample state and routes to the requested screen. Call after the catalog loads.
-    func applyDemoScreen(_ screen: DemoScreen) {
+    /// Seeds sample history on the demo server and routes to the requested screen.
+    func applyDemoScreen(_ screen: DemoScreen) async {
         guard let first = allSeries.first else { return }
-        #if DEBUG
-        entitlements.debugResetUnlocks()
-        entitlements.debugAddCoins(40 - entitlements.coins)
-        #endif
-        let seeds = allSeries.prefix(4)
-        for (index, series) in seeds.enumerated().reversed() {
-            library.recordWatched(seriesID: series.id, episodeNumber: [4, 12, 2, 7][index])
-            if !library.isFavorite(series.id) { library.toggleFavorite(series.id) }
+        if api is DemoAPI {
+            for (index, series) in allSeries.prefix(4).enumerated().reversed() {
+                try? await api.reportProgress(seriesID: series.id, episode: [4, 12, 2, 7][index], positionSec: 30)
+                try? await api.save(seriesID: series.id)
+            }
+            await library.refresh()
         }
+        guard let detailed = try? await detailedSeries(first) else { return }
+        let locked = detailed.episodes.first { !access(for: $0).isPlayable }?.number ?? detailed.episodeCount
 
         switch screen {
         case .feed:
@@ -35,15 +36,14 @@ extension AppModel {
         case .profile:
             selectedTab = .profile
         case .series:
-            presentedSeries = SeriesSelection(series: first, episode: 4)
+            presentedSeries = SeriesSelection(series: detailed, episode: 2)
         case .locked:
-            presentedSeries = SeriesSelection(series: first, episode: 6)
+            presentedSeries = SeriesSelection(series: detailed, episode: locked)
         case .episodes:
-            presentedSeries = SeriesSelection(series: first, episode: 4, showsEpisodes: true)
+            presentedSeries = SeriesSelection(series: detailed, episode: 2, showsEpisodes: true)
         case .paywall:
-            selectedTab = .discover
-            shopEpisode = first.episode(number: 6)
-            shopPresented = true
+            selectedTab = .profile
+            paywallPresented = true
         }
     }
 }

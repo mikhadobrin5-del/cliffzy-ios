@@ -8,8 +8,13 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "0.1.0"
+    MARKETING_VERSION: "1.0.0"
     CURRENT_PROJECT_VERSION: "1"
+    # The Cliffzy backend shared with Android (repo cliffzy-backend-android, Render).
+    # Empty = in-memory demo server. CI passes its own value for TestFlight builds.
+    API_BASE_URL: "https://cliffzy-api.onrender.com/"
+    # Apple Developer Team ID; CI sets it from the APPLE_TEAM_ID repository variable.
+    DEVELOPMENT_TEAM: ""
 
 targets:
   Cliffzy:
@@ -23,6 +28,8 @@ targets:
         TARGETED_DEVICE_FAMILY: "1"
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_FILE: Cliffzy/Resources/Info.plist
+        # Associated domain: shared links open the app instead of the App Store.
+        CODE_SIGN_ENTITLEMENTS: Cliffzy/Resources/Cliffzy.entitlements
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         INFOPLIST_KEY_CFBundleDisplayName: Cliffzy
@@ -36,11 +43,26 @@ targets:
     platform: iOS
     sources:
       - CliffzyTests
+      # StoreKitTest buys from this file, so the purchase flow is tested without the App Store.
+      - path: StoreKit/Cliffzy.storekit
+        buildPhase: resources
     dependencies:
       - target: Cliffzy
     settings:
       base:
         GENERATE_INFOPLIST_FILE: YES
+
+  CliffzyUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - CliffzyUITests
+    dependencies:
+      - target: Cliffzy
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: Cliffzy
 
 schemes:
   Cliffzy:
@@ -53,3 +75,7 @@ schemes:
     test:
       targets:
         - CliffzyTests
+        - CliffzyUITests
+      # The app that hosts the unit tests stays away from the real server.
+      commandLineArguments:
+        "-CliffzyServer demo": true

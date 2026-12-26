@@ -5,6 +5,11 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      testflight:
+        description: "Upload a build to TestFlight"
+        type: boolean
+        default: true
 
 concurrency:
   group: ios-${{ github.ref }}
@@ -14,9 +19,12 @@ permissions:
   contents: write
 
 jobs:
+  # App Store Connect only takes builds made with the iOS 26 SDK (Xcode 26) since 2026-04-28.
+  # MAC_RUNNER (repository variable) picks another image, for example macos-26-intel, when GitHub
+  # is short of Apple silicon machines.
   build:
-    runs-on: macos-15
-    timeout-minutes: 45
+    runs-on: ${{ vars.MAC_RUNNER || 'macos-26' }}
+    timeout-minutes: 80
     steps:
       - uses: actions/checkout@v4
 
@@ -25,8 +33,11 @@ jobs:
 
       - name: Generate project
         run: |
-          brew install xcodegen
-          xcodegen generate
+          # The ready-made release (Apple silicon and Intel); Homebrew compiles it from source on Intel.
+          curl -fsSL -o "$RUNNER_TEMP/xcodegen.zip" https://github.com/yonaskolb/XcodeGen/releases/download/2.45.0/xcodegen.zip
+          echo "fb55d430229e0c00c4c354e682f2ac86f413f28468fbf83cd8b85d0a703a0fdb  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c -
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
+          "$RUNNER_TEMP/xcodegen/bin/xcodegen" generate
 
       - name: Pick simulator
         id: sim
@@ -42,27 +53,67 @@ jobs:
           ')
           echo "udid=$UDID" >> "$GITHUB_OUTPUT"
 
-      - name: Build and test
+      # The smallest iPhone, which is also close to how App Review sees an iPhone app on an iPad.
+      - name: Create a small iPhone
+        id: small
+        continue-on-error: true
+        run: |
+          RUNTIME=$(xcrun simctl list runtimes -j | python3 -c 'import json,sys; print([r["identifier"] for r in json.load(sys.stdin)["runtimes"] if r["isAvailable"] and "iOS" in r["identifier"]][-1])')
+          UDID=$(xcrun simctl create "Small iPhone" com.apple.CoreSimulator.SimDeviceType.iPhone-SE-3rd-generation "$RUNTIME")
+          echo "udid=$UDID" >> "$GITHUB_OUTPUT"
+
+      - name: Build
+        id: build
         run: |
           status=0
-          xcodebuild test \
+          xcodebuild build-for-testing \
             -project Cliffzy.xcodeproj \
             -scheme Cliffzy \
             -destination "id=${{ steps.sim.outputs.udid }}" \
             -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO \
             > xcodebuild.log 2>&1 || status=$?
-          grep -E "error:|Test Case .* failed|Executed|\*\* .* \*\*" xcodebuild.log | tail -150 || true
+          grep -E "error:|\*\* .* \*\*" xcodebuild.log | sort -u | tail -80 || true
           exit $status
 
+      # TestFlight gets the Release configuration, which leaves out the demo media.
+      - name: Release configuration compiles
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          status=0
+          xcodebuild build -project Cliffzy.xcodeproj -scheme Cliffzy -configuration Release \
+            -destination "id=${{ steps.sim.outputs.udid }}" -derivedDataPath build-release \
+            CODE_SIGNING_ALLOWED=NO > release.log 2>&1 || status=$?
+          grep -E "error:|\*\* .* \*\*" release.log | sort -u | tail -40 || true
+          rm -rf build-release
+          exit $status
+
+      - name: Unit tests
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: .github/scripts/test.sh unit "${{ steps.sim.outputs.udid }}" CliffzyTests
+
+      - name: Layout on the smallest iPhone
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.small.outputs.udid != '' }}
+        run: .github/scripts/test.sh small "${{ steps.small.outputs.udid }}" CliffzyUITests/LayoutTests
+
+      # Does not block the build: the server can be down while the code is fine.
+      - name: Real server check
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        continue-on-error: true
+        env:
+          TEST_RUNNER_CLIFFZY_LIVE: "1"
+        run: |
+          .github/scripts/test.sh live "${{ steps.sim.outputs.udid }}" CliffzyTests/LiveServerTests CliffzyUITests/LiveFlowTests \
+            || { echo "::warning::The app could not play the catalog from the real server"; exit 1; }
+
       - name: Package simulator app
-        if: success()
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
           cd build/Build/Products/Debug-iphonesimulator
           ditto -c -k --keepParent Cliffzy.app "$GITHUB_WORKSPACE/Cliffzy-Simulator.zip"
 
       - name: Screenshots of every screen
-        if: success()
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
           UDID=${{ steps.sim.outputs.udid }}
           xcrun simctl boot "$UDID" || true
@@ -76,15 +127,44 @@ jobs:
             sleep 9
             xcrun simctl io "$UDID" screenshot "screenshots/$screen.png"
           done
+          SMALL=${{ steps.small.outputs.udid }}
+          if [ -n "$SMALL" ]; then
+            xcrun simctl boot "$SMALL" || true
+            xcrun simctl bootstatus "$SMALL" -b
+            xcrun simctl install "$SMALL" build/Build/Products/Debug-iphonesimulator/Cliffzy.app
+            for screen in feed series locked paywall discover profile; do
+              xcrun simctl terminate "$SMALL" com.cliffzy.app || true
+              xcrun simctl launch "$SMALL" com.cliffzy.app -CliffzyScreen "$screen"
+              sleep 9
+              xcrun simctl io "$SMALL" screenshot "screenshots/small-$screen.png"
+            done
+            xcrun simctl shutdown "$SMALL" || true
+          fi
+          # The same screens with the live catalog from cliffzy-api. Key art of the real series stays
+          # in a short-lived artifact and is not pushed to the ci-screenshots branch.
+          mkdir -p live
+          for screen in feed series episodes locked discover profile; do
+            xcrun simctl terminate "$UDID" com.cliffzy.app || true
+            xcrun simctl launch "$UDID" com.cliffzy.app -CliffzyScreen "$screen" -CliffzyServer live
+            sleep 15
+            xcrun simctl io "$UDID" screenshot "live/$screen.png"
+          done
 
       - uses: actions/upload-artifact@v4
-        if: success()
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         with:
           name: Cliffzy-Screenshots
           path: screenshots
 
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        with:
+          name: Cliffzy-Screenshots-Live
+          path: live
+          retention-days: 7
+
       - name: Publish screenshots to the ci-screenshots branch
-        if: success()
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         continue-on-error: true
         env:
           TOKEN: ${{ github.token }}
@@ -96,7 +176,7 @@ jobs:
           git push -qf "https://x-access-token:${TOKEN}@github.com/${{ github.repository }}" ci-screenshots
 
       - uses: actions/upload-artifact@v4
-        if: success()
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         with:
           name: Cliffzy-Simulator
           path: Cliffzy-Simulator.zip
@@ -105,4 +185,147 @@ jobs:
         if: failure()
         with:
           name: xcodebuild-log
-          path: xcodebuild.log
+          path: "*.log"
+
+  # The app as a viewer uses it, and purchases against Apple's simulated App Store: buying, Ask to Buy,
+  # a lost server answer, reinstall. On iOS 26.2 because the iOS 26.5 simulator ignores StoreKit
+  # test files outside Xcode (https://developer.apple.com/forums/thread/826971).
+  flows:
+    runs-on: ${{ vars.MAC_RUNNER || 'macos-26' }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Generate project
+        run: |
+          # The ready-made release (Apple silicon and Intel); Homebrew compiles it from source on Intel.
+          curl -fsSL -o "$RUNNER_TEMP/xcodegen.zip" https://github.com/yonaskolb/XcodeGen/releases/download/2.45.0/xcodegen.zip
+          echo "fb55d430229e0c00c4c354e682f2ac86f413f28468fbf83cd8b85d0a703a0fdb  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c -
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
+          "$RUNNER_TEMP/xcodegen/bin/xcodegen" generate
+
+      - name: Pick the iOS 26.2 simulator
+        id: sim
+        run: |
+          UDID=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          data = json.load(sys.stdin)["devices"]
+          for runtime in sorted(k for k in data if "iOS-26" in k):
+              for d in data[runtime]:
+                  if d["name"].startswith("iPhone"):
+                      print(runtime, file=sys.stderr)
+                      print(d["udid"]); sys.exit()
+          ')
+          echo "udid=$UDID" >> "$GITHUB_OUTPUT"
+
+      - name: Build
+        id: build
+        run: |
+          status=0
+          xcodebuild build-for-testing -project Cliffzy.xcodeproj -scheme Cliffzy \
+            -destination "id=${{ steps.sim.outputs.udid }}" -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO > xcodebuild.log 2>&1 || status=$?
+          grep -E "error:|\*\* .* \*\*" xcodebuild.log | sort -u | tail -40 || true
+          exit $status
+
+      - name: Purchases in the simulated App Store
+        env:
+          TEST_RUNNER_CLIFFZY_STORE: "1"
+        run: .github/scripts/test.sh purchases "${{ steps.sim.outputs.udid }}" CliffzyTests/PurchaseFlowTests
+
+      - name: Every path through the app
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: .github/scripts/test.sh flows "${{ steps.sim.outputs.udid }}" CliffzyUITests/FlowTests CliffzyUITests/LayoutTests
+
+  # Signed build to TestFlight: on main and on demand, once the App Store Connect API key
+  # is in the repository secrets (ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8) and the Team ID is
+  # in project.yml (DEVELOPMENT_TEAM) or the APPLE_TEAM_ID repository variable.
+  testflight:
+    needs: [build, flows]
+    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.testflight)
+    runs-on: ${{ vars.MAC_RUNNER || 'macos-26' }}
+    timeout-minutes: 45
+    env:
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+      TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check the App Store Connect key
+        id: key
+        run: |
+          if [ -z "$ASC_KEY_ID" ] || [ -z "$ASC_ISSUER_ID" ] || [ -z "$ASC_KEY_P8" ]; then
+            echo "::notice::No App Store Connect API key in secrets yet: skipping the TestFlight upload."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          mkdir -p "$RUNNER_TEMP/keys"
+          printf '%s\n' "$ASC_KEY_P8" > "$RUNNER_TEMP/keys/AuthKey_$ASC_KEY_ID.p8"
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+
+      - name: Generate project
+        if: steps.key.outputs.ready == 'true'
+        run: |
+          # The ready-made release (Apple silicon and Intel); Homebrew compiles it from source on Intel.
+          curl -fsSL -o "$RUNNER_TEMP/xcodegen.zip" https://github.com/yonaskolb/XcodeGen/releases/download/2.45.0/xcodegen.zip
+          echo "fb55d430229e0c00c4c354e682f2ac86f413f28468fbf83cd8b85d0a703a0fdb  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c -
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
+          "$RUNNER_TEMP/xcodegen/bin/xcodegen" generate
+
+      - name: Archive (signed by Xcode with the API key)
+        if: steps.key.outputs.ready == 'true'
+        run: |
+          TEAM_ARG=()
+          if [ -n "$TEAM_ID" ]; then TEAM_ARG=(DEVELOPMENT_TEAM="$TEAM_ID"); fi
+          xcodebuild archive \
+            -project Cliffzy.xcodeproj \
+            -scheme Cliffzy \
+            -configuration Release \
+            -destination "generic/platform=iOS" \
+            -archivePath "$RUNNER_TEMP/Cliffzy.xcarchive" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$RUNNER_TEMP/keys/AuthKey_$ASC_KEY_ID.p8" \
+            -authenticationKeyID "$ASC_KEY_ID" \
+            -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
+            CODE_SIGN_STYLE=Automatic \
+            CURRENT_PROJECT_VERSION=${{ github.run_number }} \
+            "${TEAM_ARG[@]}" \
+            > archive.log 2>&1 || { grep -E "error:|warning: .*sign" archive.log | tail -60; exit 1; }
+          tail -5 archive.log
+
+      - name: Upload to App Store Connect
+        if: steps.key.outputs.ready == 'true'
+        run: |
+          TEAM=$(/usr/libexec/PlistBuddy -c "Print :ApplicationProperties:Team" "$RUNNER_TEMP/Cliffzy.xcarchive/Info.plist" 2>/dev/null || echo "$TEAM_ID")
+          cat > "$RUNNER_TEMP/ExportOptions.plist" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>destination</key><string>upload</string>
+            <key>signingStyle</key><string>automatic</string>
+            <key>teamID</key><string>$TEAM</string>
+            <key>uploadSymbols</key><true/>
+            <key>manageAppVersionAndBuildNumber</key><false/>
+          </dict>
+          </plist>
+          PLIST
+          xcodebuild -exportArchive \
+            -archivePath "$RUNNER_TEMP/Cliffzy.xcarchive" \
+            -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" \
+            -exportPath "$RUNNER_TEMP/export" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$RUNNER_TEMP/keys/AuthKey_$ASC_KEY_ID.p8" \
+            -authenticationKeyID "$ASC_KEY_ID" \
+            -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+          echo "::notice::Build ${{ github.run_number }} uploaded. It shows in App Store Connect → TestFlight after Apple processes it (5–30 min)."
+
+      - name: Upload log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: archive-log
+          path: archive.log

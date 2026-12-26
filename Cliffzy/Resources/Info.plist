@@ -11,6 +11,19 @@
 		<key>UIImageRespectsSafeAreaInsets</key>
 		<true/>
 	</dict>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>com.cliffzy.app</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>cliffzy</string>
+			</array>
+		</dict>
+	</array>
+	<key>CliffzyAPIBaseURL</key>
+	<string>$(API_BASE_URL)</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 </dict>

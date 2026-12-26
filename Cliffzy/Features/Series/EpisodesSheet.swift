@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// Episode picker (screen 04): range tabs of 30 and a 6-column grid.
+/// Episode picker: big cells that say what is free and what needs VIP, in tabs of 30 for long series.
+/// Loads the episode list when it opens from the feed, where only the series card is known.
 struct EpisodesSheet: View {
     @Environment(AppModel.self) private var app
     let series: Series
@@ -8,126 +9,107 @@ struct EpisodesSheet: View {
     let onSelect: (Int) -> Void
 
     @State private var rangeIndex = 0
+    @State private var loaded: Series?
+
+    private var shown: Series { loaded ?? series }
 
     private let pageSize = 30
-    private let columns = Array(repeating: GridItem(.flexible(), spacing: 8), count: 6)
+    private let columns = Array(repeating: GridItem(.flexible(), spacing: 8), count: 5)
 
     private var ranges: [ClosedRange<Int>] {
-        stride(from: 1, through: series.episodeCount, by: pageSize).map { start in
-            start...min(start + pageSize - 1, series.episodeCount)
+        stride(from: 1, through: shown.episodeCount, by: pageSize).map { start in
+            start...min(start + pageSize - 1, shown.episodeCount)
         }
     }
 
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    let config = app.entitlements.config
-                    Text("\(series.episodeCount) episodes · first \(config.freeEpisodes) free · \(config.episodePriceCoins) coins per episode")
-                        .font(.footnote)
-                        .foregroundStyle(Theme.Colors.textSecondary)
-
-                    if ranges.count > 1 {
-                        rangeTabs
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                HStack(alignment: .top, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(shown.title)
+                            .posterLettering(26, relativeTo: .title2)
+                            .foregroundStyle(.white)
+                            .accessibilityAddTraits(.isHeader)
+                        Text(summary)
+                            .font(.subheadline)
+                            .foregroundStyle(Theme.Colors.textTertiary)
                     }
-
-                    LazyVGrid(columns: columns, spacing: 8) {
-                        ForEach(episodesInRange) { episode in
-                            cell(episode)
-                        }
-                    }
-
-                    legend
+                    Spacer(minLength: 0)
+                    SheetCloseButton()
                 }
-                .padding(Theme.Spacing.margin)
+                if ranges.count > 1 { rangeTabs }
+                LazyVGrid(columns: columns, spacing: 8) {
+                    ForEach(episodesInRange) { cell($0) }
+                }
             }
-            .background(Theme.Colors.bgSurface)
-            .navigationTitle(series.title)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) { SheetCloseButton() }
-            }
-            .onAppear {
-                if let current { rangeIndex = (current - 1) / pageSize }
-            }
+            .padding(Theme.Spacing.margin)
+        }
+        .onAppear {
+            if let current { rangeIndex = max(current - 1, 0) / pageSize }
+        }
+        .task {
+            if !series.hasEpisodes { loaded = try? await app.detailedSeries(series) }
         }
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
         .presentationBackground(Theme.Colors.bgSurface)
     }
 
+    private var summary: String {
+        if app.account.isVIP { return "\(shown.episodeCount) episodes, all open with VIP" }
+        guard let free = shown.freeEpisodes else { return "\(shown.episodeCount) episodes" }
+        return free >= shown.episodeCount ? "All \(shown.episodeCount) episodes are free" : "First \(free) free, the rest with VIP"
+    }
+
+    /// Before the list loads, plain numbered cells (free and VIP labels appear once the server answered).
     private var episodesInRange: [Episode] {
-        guard ranges.indices.contains(rangeIndex) else { return series.episodes }
+        let all = shown.hasEpisodes ? shown.episodes : (1...max(shown.episodeCount, 1)).map {
+            Episode(seriesID: shown.id, number: $0, duration: 0, access: .free)
+        }
+        guard ranges.indices.contains(rangeIndex) else { return all }
         let range = ranges[rangeIndex]
-        return series.episodes.filter { range.contains($0.number) }
+        return all.filter { range.contains($0.number) }
     }
 
     private var rangeTabs: some View {
-        HStack(spacing: 20) {
-            ForEach(Array(ranges.enumerated()), id: \.offset) { index, range in
-                Button {
-                    rangeIndex = index
-                } label: {
-                    VStack(spacing: 6) {
-                        Text("\(range.lowerBound)–\(range.upperBound)")
-                            .font(.subheadline.weight(index == rangeIndex ? .semibold : .regular))
-                            .foregroundStyle(index == rangeIndex ? .white : Theme.Colors.textTertiary)
-                        Capsule()
-                            .fill(index == rangeIndex ? Theme.Colors.accent : .clear)
-                            .frame(height: 3)
+        ScrollView(.horizontal) {
+            HStack(spacing: 8) {
+                ForEach(Array(ranges.enumerated()), id: \.offset) { index, range in
+                    Button {
+                        rangeIndex = index
+                    } label: {
+                        GenreChip(text: "\(range.lowerBound)–\(range.upperBound)", selected: index == rangeIndex)
                     }
-                    .fixedSize()
+                    .buttonStyle(.plain)
                 }
-                .buttonStyle(.plain)
             }
         }
+        .scrollIndicators(.hidden)
     }
 
     private func cell(_ episode: Episode) -> some View {
         let isCurrent = episode.number == current
-        let playable = app.entitlements.access(for: episode).isPlayable
-        let watched = (app.library.lastEpisode[series.id] ?? 0) > episode.number
+        let access = app.access(for: episode)
+        let gold = !access.isPlayable && !isCurrent
+        let label = isCurrent ? "Playing" : !shown.hasEpisodes ? " " : access == .free ? "Free" : access == .vip ? "Open" : "VIP"
         return Button {
             onSelect(episode.number)
         } label: {
-            Text("\(episode.number)")
-                .font(.headline)
-                .monospacedDigit()
-                .foregroundStyle(isCurrent ? .white : (watched ? Theme.Colors.textTertiary : .white))
-                .frame(maxWidth: .infinity)
-                .frame(height: 48)
-                .background(isCurrent ? Theme.Colors.accent : Theme.Colors.bgElevated, in: RoundedRectangle(cornerRadius: 10))
-                .overlay(alignment: .topTrailing) {
-                    if !playable {
-                        Image(systemName: "lock.fill")
-                            .font(.system(size: 11))
-                            .foregroundStyle(Theme.Colors.textSecondary)
-                            .padding(5)
-                    }
-                }
+            VStack(spacing: 1) {
+                Text("\(episode.number)").font(.headline).monospacedDigit()
+                Text(label).font(.caption2.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.7)
+            }
+            .foregroundStyle(isCurrent ? Theme.Colors.bgBase : gold ? Theme.Colors.vip : .white)
+            .frame(maxWidth: .infinity, minHeight: 58)
+            .background(
+                isCurrent ? Color.white : gold ? Theme.Colors.vip.opacity(0.12) : Theme.Colors.bgElevated,
+                in: RoundedRectangle(cornerRadius: 14)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 14))
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("Episode \(episode.number)\(playable ? "" : ", locked")")
-    }
-
-    private var legend: some View {
-        HStack(spacing: 16) {
-            legendItem(color: Theme.Colors.accent, text: "Playing")
-            legendItem(color: Theme.Colors.bgElevated, text: "Free or unlocked")
-            HStack(spacing: 6) {
-                Image(systemName: "lock.fill").font(.system(size: 11))
-                Text("\(app.entitlements.config.episodePriceCoins) coins")
-            }
-        }
-        .font(.caption)
-        .foregroundStyle(Theme.Colors.textSecondary)
-        .padding(.top, 4)
-    }
-
-    private func legendItem(color: Color, text: LocalizedStringKey) -> some View {
-        HStack(spacing: 6) {
-            RoundedRectangle(cornerRadius: 3).fill(color).frame(width: 12, height: 12)
-            Text(text)
-        }
+        .accessibilityLabel("Episode \(episode.number), \(label)")
+        .accessibilityAddTraits(isCurrent ? .isSelected : [])
     }
 }
